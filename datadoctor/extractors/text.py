@@ -39,31 +39,49 @@ def extract_text_embeddings(
     cache_path: Optional[Union[str, Path]] = None,
     batch_size: int = 256,
     device: Optional[str] = None,
+    fit_mask: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """Extracts L2-normalized dense text embeddings with disk cache support.
     
     Backbones:
     - minilm_l6: sentence-transformers/all-MiniLM-L6-v2 (Backbone A)
     - bge_small: BAAI/bge-small-en-v1.5 (Backbone B)
-    - tfidf_svd384: TF-IDF + TruncatedSVD (Backbone C, for IDN noise)
+    - tfidf_svd384: TF-IDF + TruncatedSVD (Backbone C, fit on train split when fit_mask is set)
     """
-    if cache_path is not None and Path(cache_path).exists():
-        return load_cached_embeddings(cache_path)
+    resolved_cache: Optional[Path] = None
+    if cache_path is not None:
+        resolved_cache = Path(cache_path)
+        if backbone_id == "tfidf_svd384" and fit_mask is not None and "fit=" not in resolved_cache.stem:
+            resolved_cache = resolved_cache.with_name(f"{resolved_cache.stem}_fit=train{resolved_cache.suffix}")
+        if resolved_cache.exists():
+            return load_cached_embeddings(resolved_cache)
 
     if backbone_id == "tfidf_svd384":
         vectorizer = TfidfVectorizer(max_features=20000, stop_words="english")
-        tfidf_mat = vectorizer.fit_transform(texts)
-        n_components = min(384, tfidf_mat.shape[1] - 1 if tfidf_mat.shape[1] > 1 else 1)
+        if fit_mask is not None:
+            mask = np.asarray(fit_mask, dtype=bool)
+            if mask.shape != (len(texts),):
+                raise ValueError(f"fit_mask must have length {len(texts)}, got {mask.shape}")
+            fit_texts = [t for t, keep in zip(texts, mask) if keep]
+            if not fit_texts:
+                raise ValueError("fit_mask must select at least one training sample.")
+            tfidf_fit = vectorizer.fit_transform(fit_texts)
+            tfidf_all = vectorizer.transform(texts)
+        else:
+            tfidf_fit = vectorizer.fit_transform(texts)
+            tfidf_all = tfidf_fit
+        n_components = min(384, tfidf_fit.shape[1] - 1 if tfidf_fit.shape[1] > 1 else 1)
         svd = TruncatedSVD(n_components=n_components, random_state=42)
-        emb = svd.fit_transform(tfidf_mat).astype(np.float32)
+        svd.fit(tfidf_fit)
+        emb = svd.transform(tfidf_all).astype(np.float32)
         # Pad with zeros if n_components < 384 (e.g. small synthetic test datasets)
         if emb.shape[1] < 384:
             pad = np.zeros((emb.shape[0], 384 - emb.shape[1]), dtype=np.float32)
             emb = np.hstack([emb, pad])
         norms = np.linalg.norm(emb, axis=1, keepdims=True)
         emb = emb / np.maximum(norms, 1e-12)
-        if cache_path is not None:
-            save_cached_embeddings(cache_path, emb)
+        if resolved_cache is not None:
+            save_cached_embeddings(resolved_cache, emb)
         return emb
 
     if backbone_id not in TEXT_BACKBONES:
@@ -94,7 +112,7 @@ def extract_text_embeddings(
             all_embs.append(normalized.cpu().numpy().astype(np.float32))
 
     emb = np.concatenate(all_embs, axis=0)
-    if cache_path is not None:
-        save_cached_embeddings(cache_path, emb)
+    if resolved_cache is not None:
+        save_cached_embeddings(resolved_cache, emb)
     return emb
 

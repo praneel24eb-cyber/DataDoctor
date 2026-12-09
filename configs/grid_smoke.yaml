@@ -1,0 +1,41 @@
+project: datadoctor_smoke
+random_seeds: [42, 43]
+
+datasets:
+  smoke_text:
+    modality: text
+    subsample_train: 240
+    n_test: 80
+    n_classes: 4
+    dim: 24
+    overlap_sigma: 0.80
+    data_seed: 42
+    backbone_A: synth_a
+    backbone_B: synth_b
+    backbone_C: synth_c
+    run_llm_judge: true
+
+synthetic_grid:
+  noise_types: ["symmetric", "asymmetric", "idn"]
+  noise_rates: [0.20]
+
+detectors:
+  knn_k_default: 15
+  knn_k_ablations: [5, 15]
+  rrf_k_default: 60
+  rrf_k_ablations: [10, 60]
+
+budget_curve:
+  budgets: [0.02, 0.05, 0.10]
+  repair_modes: ["oracle_relabel", "remove", "ensemble_argmax_relabel"]
+
+llm_eval:
+  dataset: smoke_text
+  cells:
+    noise_types: ["symmetric", "asymmetric", "idn"]
+    noise_rates: [0.20]
+    seeds: [42]
+  clean_test_sample: 40
+  prompt_modes: ["blind"]
+  routing_strategies: ["disagreement", "top_b_rrf", "random_b"]
+  router_modes: ["pairwise_v1v2", "spread3"]

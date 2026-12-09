@@ -133,7 +133,7 @@ def load_cifar10(
     given_labels = np.concatenate([given_train_labels, test_targets], axis=0)
     is_noisy = (given_train_labels != train_clean_targets)
 
-    return DatasetArtifact(
+    artifact = DatasetArtifact(
         dataset_name=f"cifar10_{label_type}",
         modality="vision",
         sample_ids=sample_ids,
@@ -146,4 +146,6 @@ def load_cifar10(
         is_noisy=is_noisy,
         meta={"cifar10n_label_type": label_type},
     )
+    artifact.validate("loaded")
+    return artifact
 

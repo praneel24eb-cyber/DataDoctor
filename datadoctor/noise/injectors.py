@@ -240,5 +240,6 @@ def inject_noise_into_artifact(
     artifact.is_noisy = is_noisy
     artifact.meta["noise_injection"] = meta
     artifact.meta["transition_matrix"] = empirical_T
+    artifact.validate("loaded")
     return artifact
 

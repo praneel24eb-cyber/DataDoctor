@@ -304,10 +304,17 @@ DataDoctor/
 
 ## 9. Verification & Test Suite
 
-The test suite validates all architectural invariants, noise injection dynamics, OOF convergence, and runtime bounds:
+The test suite validates all architectural invariants, noise injection dynamics, OOF convergence, and runtime bounds. By default, `pytest` skips network and slow tests (`-m 'not network and not slow'`):
 
 ```bash
-python -m pytest tests/ -v
+# Default offline test suite
+python -m pytest -q
+
+# Network-dependent dataset loader tests (requires `datasets` and internet/HF cache)
+python -m pytest -m network -v
+
+# Full test suite including network and slow tests
+python -m pytest -m "" -v
 ```
 
 ```text

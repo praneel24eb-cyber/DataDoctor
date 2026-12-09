@@ -26,6 +26,9 @@ def audit(
     run_judge: bool = typer.Option(False, help="Run capped text LLM review after routing."),
     llm_provider: Literal["mock", "groq", "gemini"] = typer.Option("mock", help="LLM provider."),
     prompt_mode: Literal["blind", "anchored"] = typer.Option("blind", help="Blind is the benchmark default."),
+    degraded_reference_policy: Literal["noref", "human_queue"] = typer.Option(
+        "noref", help="Fallback policy when any class lacks a trusted medoid."
+    ),
 ):
     """Run a text audit with explicit benchmark/real-use data-leakage guardrails."""
     console.print(f"[bold blue]Starting {mode} audit for {dataset}...[/bold blue]")
@@ -74,7 +77,18 @@ def audit(
     if run_judge:
         if artifact.modality != "text":
             raise typer.BadParameter("The Phase 4 LLM judge is restricted to text datasets (AG News).")
-        run_llm_judge(artifact, provider=llm_provider, prompt_mode=prompt_mode)
+        effective_policy = degraded_reference_policy if mode == "real-use" else "noref"
+        run_llm_judge(
+            artifact,
+            provider=llm_provider,
+            prompt_mode=prompt_mode,
+            degraded_reference_policy=effective_policy,
+        )
+        judge_meta = artifact.meta.get("llm_judge", {})
+        if judge_meta.get("reference_pool_degraded"):
+            console.print(
+                "[bold yellow]WARNING: Reference pool degraded — one or more classes had no Tier-1/Tier-2 trusted medoid.[/bold yellow]"
+            )
         console.print(f"LLM calls: {int((artifact.route_bucket == 'llm_judge').sum())} (hard capped at 2% by default)")
 
     # Export

@@ -6,8 +6,13 @@ import pandas as pd
 
 @dataclass
 class KNNIndexData:
-    indices: np.ndarray      # Shape: (N_train, k_max), dtype: int32 (excludes self & SHA-1 exact dups)
+    indices: np.ndarray      # Shape: (N_train, k_max), dtype: int32 (-1 if invalid; excludes self & SHA-1 exact dups)
     similarities: np.ndarray # Shape: (N_train, k_max), dtype: float32 (cosine similarity in [-1, 1])
+    valid: Optional[np.ndarray] = None  # Shape: (N_train, k_max), dtype: bool
+
+    def __post_init__(self) -> None:
+        if self.valid is None:
+            self.valid = np.asarray(self.indices) >= 0
 
 
 @dataclass
@@ -17,6 +22,108 @@ class HygieneReport:
     cross_split_leakage_pairs: List[Tuple[int, int, str]] = field(default_factory=list)
     label_conflict_pairs: List[Tuple[int, int]] = field(default_factory=list)
     summary: Dict[str, Any] = field(default_factory=dict)
+    issue_records: Optional[List[Dict[str, Any]]] = None
+
+    _DATAFRAME_COLUMNS = [
+        "issue",
+        "group_id",
+        "i",
+        "j",
+        "sample_id_i",
+        "sample_id_j",
+        "split_i",
+        "split_j",
+        "label_i",
+        "label_j",
+        "similarity",
+        "detection",
+    ]
+
+    def to_dataframe(self) -> pd.DataFrame:
+        """Return one row per (pair, issue) with full sample/split/label context."""
+        if self.issue_records is not None:
+            return pd.DataFrame(self.issue_records, columns=self._DATAFRAME_COLUMNS)
+
+        rows: List[Dict[str, Any]] = []
+        exact_pair_set = set()
+        for gid, grp in enumerate(self.exact_duplicate_groups):
+            for a in range(len(grp)):
+                for b in range(a + 1, len(grp)):
+                    i, j = min(grp[a], grp[b]), max(grp[a], grp[b])
+                    exact_pair_set.add((i, j))
+                    rows.append(
+                        {
+                            "issue": "exact_dup",
+                            "group_id": gid,
+                            "i": i,
+                            "j": j,
+                            "sample_id_i": i,
+                            "sample_id_j": j,
+                            "split_i": "",
+                            "split_j": "",
+                            "label_i": -1,
+                            "label_j": -1,
+                            "similarity": 1.0,
+                            "detection": "sha1",
+                        }
+                    )
+        near_sim = {(min(i, j), max(i, j)): float(s) for i, j, s in self.near_duplicate_pairs}
+        for (i, j), sim in sorted(near_sim.items()):
+            rows.append(
+                {
+                    "issue": "near_dup",
+                    "group_id": -1,
+                    "i": i,
+                    "j": j,
+                    "sample_id_i": i,
+                    "sample_id_j": j,
+                    "split_i": "",
+                    "split_j": "",
+                    "label_i": -1,
+                    "label_j": -1,
+                    "similarity": sim,
+                    "detection": "mutual_knn",
+                }
+            )
+        for i, j, kind in self.cross_split_leakage_pairs:
+            pair = (min(i, j), max(i, j))
+            is_exact = kind == "exact_sha1" or pair in exact_pair_set
+            rows.append(
+                {
+                    "issue": "cross_split_leak",
+                    "group_id": -1,
+                    "i": pair[0],
+                    "j": pair[1],
+                    "sample_id_i": pair[0],
+                    "sample_id_j": pair[1],
+                    "split_i": "",
+                    "split_j": "",
+                    "label_i": -1,
+                    "label_j": -1,
+                    "similarity": 1.0 if is_exact else near_sim.get(pair, 0.0),
+                    "detection": "sha1" if is_exact else "mutual_knn",
+                }
+            )
+        for i, j in self.label_conflict_pairs:
+            pair = (min(i, j), max(i, j))
+            is_exact = pair in exact_pair_set
+            rows.append(
+                {
+                    "issue": "label_conflict",
+                    "group_id": -1,
+                    "i": pair[0],
+                    "j": pair[1],
+                    "sample_id_i": pair[0],
+                    "sample_id_j": pair[1],
+                    "split_i": "",
+                    "split_j": "",
+                    "label_i": -1,
+                    "label_j": -1,
+                    "similarity": 1.0 if is_exact else near_sim.get(pair, 0.0),
+                    "detection": "sha1" if is_exact else "mutual_knn",
+                }
+            )
+        return pd.DataFrame(rows, columns=self._DATAFRAME_COLUMNS)
 
 
 @dataclass
@@ -78,6 +185,108 @@ class DatasetArtifact:
     @property
     def n_test(self) -> int:
         return int(np.sum(self.test_mask))
+
+    def validate(self, stage: Literal["loaded", "scored", "routed"] = "loaded") -> None:
+        """Assert structural, split-isolation, label-range, and stage invariants."""
+        if stage not in {"loaded", "scored", "routed"}:
+            raise ValueError(f"Unknown validation stage: {stage!r}")
+        if self.modality not in {"vision", "text"}:
+            raise ValueError(f"Unsupported modality: {self.modality!r}")
+
+        sample_ids = np.asarray(self.sample_ids)
+        if sample_ids.ndim != 1:
+            raise ValueError("sample_ids must be 1-dimensional.")
+        n_total = sample_ids.size
+        if len(np.unique(sample_ids)) != n_total:
+            raise ValueError("sample_ids must be unique.")
+
+        split = np.asarray(self.split)
+        if split.shape != (n_total,):
+            raise ValueError(f"split must have length {n_total}, got {split.shape}.")
+        invalid_splits = set(split.tolist()) - {"train", "test"}
+        if invalid_splits:
+            raise ValueError(f"Invalid split values: {sorted(invalid_splits)}")
+
+        if len(self.raw_references) != n_total:
+            raise ValueError(f"raw_references must have length {n_total}, got {len(self.raw_references)}.")
+
+        sha1 = np.asarray(self.sha1_hashes)
+        if sha1.shape != (n_total,):
+            raise ValueError(f"sha1_hashes must have length {n_total}, got {sha1.shape}.")
+
+        num_classes = len(self.class_names)
+        if num_classes < 1:
+            raise ValueError("class_names must contain at least one class.")
+
+        given = np.asarray(self.given_labels)
+        if given.shape != (n_total,) or not np.issubdtype(given.dtype, np.integer):
+            raise ValueError(f"given_labels must be a 1D integer array of length {n_total}.")
+        if n_total > 0 and (np.any(given < 0) or np.any(given >= num_classes)):
+            raise ValueError(f"given_labels must lie in [0, {num_classes}).")
+
+        t_mask = self.train_mask
+        te_mask = self.test_mask
+        n_train = self.n_train
+
+        if self.true_labels is not None:
+            true = np.asarray(self.true_labels)
+            if true.shape != (n_total,) or not np.issubdtype(true.dtype, np.integer):
+                raise ValueError(f"true_labels must be a 1D integer array of length {n_total}.")
+            if n_total > 0 and (np.any(true < 0) or np.any(true >= num_classes)):
+                raise ValueError(f"true_labels must lie in [0, {num_classes}).")
+            if not np.array_equal(given[te_mask], true[te_mask]):
+                raise ValueError("Train/test isolation violated: given_labels[test] != true_labels[test].")
+
+        if self.is_noisy is not None:
+            noisy = np.asarray(self.is_noisy)
+            if noisy.shape != (n_train,) or noisy.dtype != bool:
+                raise ValueError(f"is_noisy must be a bool array of shape ({n_train},).")
+            if self.true_labels is not None:
+                expected_noisy = given[t_mask] != np.asarray(self.true_labels)[t_mask]
+                if not np.array_equal(noisy, expected_noisy):
+                    raise ValueError("is_noisy does not match given_labels[train] != true_labels[train].")
+
+        for key, emb in self.embeddings.items():
+            emb_arr = np.asarray(emb)
+            if emb_arr.ndim != 2 or emb_arr.shape[0] != n_total:
+                raise ValueError(f"embeddings[{key!r}] must have shape ({n_total}, D), got {emb_arr.shape}.")
+
+        for key, probs in self.oof_probs.items():
+            p_arr = np.asarray(probs)
+            if p_arr.shape != (n_train, num_classes):
+                raise ValueError(f"oof_probs[{key!r}] must have shape ({n_train}, {num_classes}), got {p_arr.shape}.")
+
+        for mapping_name in ("view_scores", "view_ranks", "view_percentiles", "baseline_scores"):
+            mapping = getattr(self, mapping_name)
+            for key, arr in mapping.items():
+                v_arr = np.asarray(arr)
+                if v_arr.shape != (n_train,):
+                    raise ValueError(f"{mapping_name}[{key!r}] must have length {n_train}, got {v_arr.shape}.")
+
+        for attr in ("fused_score", "fused_rank", "u_rrf"):
+            val = getattr(self, attr)
+            if val is not None and np.asarray(val).shape != (n_train,):
+                raise ValueError(f"{attr} must have length {n_train}, got {np.asarray(val).shape}.")
+
+        if stage in {"scored", "routed"}:
+            missing_views = {"v1", "v2", "v3"} - set(self.view_scores.keys())
+            if missing_views:
+                raise ValueError(f"Scored stage missing view_scores: {sorted(missing_views)}")
+            for attr in ("fused_score", "fused_rank", "u_rrf"):
+                if getattr(self, attr) is None:
+                    raise ValueError(f"Scored stage requires non-None {attr}.")
+
+        if stage == "routed":
+            if self.route_bucket is None:
+                raise ValueError("Routed stage requires non-None route_bucket.")
+            rb = np.asarray(self.route_bucket)
+            if rb.shape != (n_train,):
+                raise ValueError(f"route_bucket must have length {n_train}, got {rb.shape}.")
+            invalid_buckets = set(rb.tolist()) - {"auto_flag", "llm_judge", "human_queue", "auto_clear"}
+            if invalid_buckets:
+                raise ValueError(f"Invalid route_bucket values: {sorted(invalid_buckets)}")
+            if self.llm_suggested_label is not None and np.asarray(self.llm_suggested_label).shape != (n_train,):
+                raise ValueError(f"llm_suggested_label must have length {n_train}.")
 
     def to_scores_dataframe(self) -> pd.DataFrame:
         """Exports the FR-12 compliant `scores.parquet` table for the training split."""

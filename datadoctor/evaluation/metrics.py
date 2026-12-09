@@ -60,9 +60,10 @@ def evaluate_detection_metrics(
     scores: np.ndarray,
     is_noisy: np.ndarray,
     estimated_noise_rate: Optional[float] = None,
+    true_noise_rate: Optional[float] = None,
     k_fractions: Sequence[float] = DEFAULT_K_FRACTIONS,
 ) -> Dict[str, float]:
-    """Compute AUROC, AUPRC, P@K, R@K, P@errors, and estimated-rate F1.
+    """Compute AUROC, AUPRC, P@K, R@K, P@errors, and estimated/true-rate F1.
 
     Undefined one-class AUROC/AUPRC cases receive transparent finite values
     (0.5/0.0 for no errors and 1.0/1.0 for all errors), so grid aggregation
@@ -93,13 +94,22 @@ def evaluate_detection_metrics(
     metrics["precision_at_num_errors"] = (
         0.0 if n_errors == 0 else precision_at_k(values, labels, n_errors)
     )
+    order = np.argsort(-values, kind="mergesort")
     eta = (n_errors / n) if estimated_noise_rate is None else float(estimated_noise_rate)
     eta = float(np.clip(eta, 0.0, 1.0))
     k_eta = max(1, min(n, int(np.floor(eta * n))))
     predictions = np.zeros(n, dtype=bool)
-    predictions[np.argsort(-values, kind="mergesort")[:k_eta]] = True
+    predictions[order[:k_eta]] = True
     metrics["f1_at_estimated_noise_rate"] = float(f1_score(labels, predictions, zero_division=0))
     metrics["f1_at_noise_rate"] = metrics["f1_at_estimated_noise_rate"]
+
+    if true_noise_rate is not None:
+        eta_true = float(np.clip(float(true_noise_rate), 0.0, 1.0))
+        k_true = max(1, min(n, int(np.floor(eta_true * n))))
+        pred_true = np.zeros(n, dtype=bool)
+        pred_true[order[:k_true]] = True
+        metrics["f1_at_true_noise_rate"] = float(f1_score(labels, pred_true, zero_division=0))
+
     return metrics
 
 

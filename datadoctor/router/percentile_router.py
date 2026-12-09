@@ -8,6 +8,7 @@ split, matching the arrays stored on :class:`DatasetArtifact`.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 
@@ -79,18 +80,26 @@ def assign_route_buckets(
     delta_gap: float = 0.35,
     *,
     recompute_eta_from_confident_joint: bool = True,
+    router_mode: Literal["pairwise_v1v2", "spread3"] = "pairwise_v1v2",
+    spread_delta: float = 0.30,
+    min_u_rrf: float = 0.85,
 ) -> DatasetArtifact:
     """Assign mutually exclusive buckets in strict priority order.
 
-    The cascade is exactly ``auto_flag -> llm_disagreement -> auto_clear ->
-    human_queue``.  Candidate disagreement rows are only converted to
-    ``llm_judge`` after a stable descending fused-score sort and the hard budget
-    cap is applied.  Over-cap candidates become ``human_queue``; no other
-    bucket can be overwritten.
+    The cascade is ``auto_flag -> auto_clear -> disagreement_candidate -> human_queue``.
+    Candidate disagreement rows are only converted to ``llm_judge`` after a stable
+    descending fused-score sort and the hard budget cap is applied (never padded when
+    fewer than ``budget`` candidates qualify). Over-cap candidates become ``human_queue``.
     """
     n_train = artifact.n_train
+    if router_mode not in {"pairwise_v1v2", "spread3"}:
+        raise ValueError(f"Unknown router_mode: {router_mode!r}")
     if not 0.0 <= float(budget_cap_fraction) <= 1.0:
         raise ValueError("budget_cap_fraction must be in [0, 1]")
+    if not 0.0 <= float(spread_delta) <= 1.0:
+        raise ValueError("spread_delta must be in [0, 1]")
+    if not 0.0 <= float(min_u_rrf) <= 1.0:
+        raise ValueError("min_u_rrf must be in [0, 1]")
     if n_train == 0:
         artifact.route_bucket = np.empty(0, dtype="<U12")
         return artifact
@@ -111,28 +120,40 @@ def assign_route_buckets(
 
     min_u = np.minimum(np.minimum(u_v1, u_v2), u_v3)
     max_u = np.maximum(np.maximum(u_v1, u_v2), u_v3)
-    disagreement = (
-        (np.maximum(u_v1, u_v2) >= thresholds.tau_high)
-        & (np.abs(u_v1 - u_v2) >= thresholds.delta_gap)
-    )
-
-    # Begin with the final fallback, then apply priorities from lowest to
-    # highest. This implements the explicit precedence requested for Phase 4:
-    # auto_flag, then disagreement, then auto_clear, then human_queue.
-    buckets = np.full(n_train, "human_queue", dtype="<U12")
     auto_flag = min_u >= thresholds.tau_high
-    candidates = disagreement & ~auto_flag
-    auto_clear = (max_u <= thresholds.tau_low) & ~auto_flag & ~candidates
-    buckets[auto_clear] = "auto_clear"
-    buckets[candidates] = "human_queue"  # budget overflow remains human review
+    auto_clear_cond = (max_u <= thresholds.tau_low) & ~auto_flag
+
+    if router_mode == "pairwise_v1v2":
+        disagreement = (
+            (np.maximum(u_v1, u_v2) >= thresholds.tau_high)
+            & (np.abs(u_v1 - u_v2) >= thresholds.delta_gap)
+        )
+    else:
+        if artifact.u_rrf is None:
+            raise KeyError("artifact.u_rrf must be populated before spread3 routing.")
+        u_rrf = np.asarray(artifact.u_rrf, dtype=np.float64)
+        if u_rrf.shape != (n_train,):
+            raise ValueError("u_rrf must be a train-local vector of length N_train.")
+        spread = max_u - min_u
+        disagreement = (u_rrf >= float(min_u_rrf)) & (spread >= float(spread_delta))
+
+    candidates = disagreement & ~auto_flag & ~auto_clear_cond
+
+    buckets = np.full(n_train, "human_queue", dtype="<U12")
+    buckets[auto_clear_cond] = "auto_clear"
+    buckets[candidates] = "human_queue"
     buckets[auto_flag] = "auto_flag"
 
     candidate_indices = np.flatnonzero(candidates)
     budget = int(np.floor(float(budget_cap_fraction) * n_train))
-    if budget and candidate_indices.size:
+    n_candidates = int(candidate_indices.size)
+    n_routed = 0
+    if budget and n_candidates:
         # mergesort preserves train-local index order for equal RRF scores.
         order = candidate_indices[np.argsort(-fused[candidate_indices], kind="mergesort")]
-        buckets[order[:budget]] = "llm_judge"
+        selected = order[:budget]
+        buckets[selected] = "llm_judge"
+        n_routed = int(selected.size)
 
     artifact.route_bucket = buckets
     artifact.meta["router_thresholds"] = {
@@ -140,7 +161,13 @@ def assign_route_buckets(
         "tau_high": thresholds.tau_high,
         "tau_low": thresholds.tau_low,
         "delta_gap": thresholds.delta_gap,
+        "router_mode": router_mode,
+        "spread_delta": float(spread_delta),
+        "min_u_rrf": float(min_u_rrf),
+        "n_candidates": n_candidates,
+        "n_routed": n_routed,
         "budget": budget,
+        "coverage": float(n_routed / budget) if budget > 0 else 0.0,
     }
     return artifact
 

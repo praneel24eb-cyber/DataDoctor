@@ -1,10 +1,11 @@
 project: datadoctor_benchmark
-random_seeds: [42, 43, 44, 45, 46]
+random_seeds: [42, 43, 44, 45, 46, 47, 48, 49, 50, 51]
 
 datasets:
   ag_news:
     modality: text
     subsample_train: 20000
+    data_seed: 42
     backbone_A: minilm_l6
     backbone_B: bge_small
     backbone_C: tfidf_svd384
@@ -12,6 +13,7 @@ datasets:
   cifar10:
     modality: vision
     subsample_train: null   # Full 50,000 train / 10,000 test
+    data_seed: 42
     backbone_A: dinov2_vits14
     backbone_B: clip_vitb32
     backbone_C: resnet50_tv
@@ -20,13 +22,13 @@ datasets:
 synthetic_grid:
   noise_types: ["symmetric", "asymmetric", "idn"]
   noise_rates: [0.10, 0.20, 0.40]   # For CIFAR-10 asymmetric, source_eta = [0.10, 0.20, 0.40] -> global_eta = [0.05, 0.10, 0.20]
-  # Total synthetic cells = 2 datasets * 3 noise_types * 3 noise_rates * 5 seeds = 90 cells
+  # Total synthetic cells = 2 datasets * 3 noise_types * 3 noise_rates * 10 seeds = 180 cells
 
 real_noise_grid:
   dataset: cifar10n
   label_sets: ["aggre_label", "random_label1", "worse_label"]
-  cv_seeds: [42, 43, 44, 45, 46]
-  # Total real-noise cells = 3 label_sets * 5 seeds = 15 cells
+  cv_seeds: [42, 43, 44, 45, 46, 47, 48, 49, 50, 51]
+  # Total real-noise cells = 3 label_sets * 10 seeds = 30 cells
 
 detectors:
   knn_k_default: 15
@@ -37,4 +39,15 @@ detectors:
 budget_curve:
   budgets: [0.01, 0.02, 0.05, 0.10, 0.20]
   repair_modes: ["oracle_relabel", "remove", "ensemble_argmax_relabel", "llm_relabel"]
+
+llm_eval:
+  dataset: ag_news
+  cells:
+    noise_types: ["symmetric", "asymmetric", "idn"]
+    noise_rates: [0.20]
+    seeds: [42]
+  clean_test_sample: 500
+  prompt_modes: ["blind"]
+  routing_strategies: ["disagreement", "top_b_rrf", "random_b"]
+  router_modes: ["pairwise_v1v2", "spread3"]
 

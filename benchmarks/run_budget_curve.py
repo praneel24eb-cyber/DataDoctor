@@ -57,23 +57,32 @@ def write_budget_curve(
 
 
 def _smoke_artifact() -> DatasetArtifact:
-    """Build the same train/test-isolated synthetic fixture as the grid smoke run."""
-    from benchmarks.run_grid import _synthetic_artifact, _surrogate_oof_probs
+    """Build an overlapping-class synthetic fixture scored with the real OOF engine."""
+    from benchmarks.runner.providers import SyntheticProvider
+    from datadoctor.baselines.cleanlab_wrap import estimate_confident_joint_and_noise_rate
+    from datadoctor.detectors.oof_probe import compute_oof_probabilities
     from datadoctor.detectors.v1_self_conf import compute_v1_scores
     from datadoctor.detectors.v2_knn import compute_v2_scores
     from datadoctor.detectors.v3_cross_probe import compute_v3_scores
     from datadoctor.fusion.rrf import compute_rrf_fusion
     from datadoctor.noise.injectors import inject_noise_into_artifact
 
-    artifact = _synthetic_artifact(seed=42)
+    provider = SyntheticProvider(
+        "smoke_text",
+        {"modality": "text", "subsample_train": 180, "n_test": 60, "n_classes": 4, "dim": 24, "overlap_sigma": 0.80},
+    )
+    artifact = provider.load({"noise_type": "symmetric", "noise_rate": 0.20, "seed": 42}, Path(".cache"))
     inject_noise_into_artifact(artifact, "symmetric", 0.20, seed=42)
     train = artifact.train_mask
     labels = artifact.given_labels[train]
-    artifact.oof_probs["A"] = _surrogate_oof_probs(artifact.embeddings["A"][train], labels, 3)
-    artifact.oof_probs["B"] = _surrogate_oof_probs(artifact.embeddings["B"][train], labels, 3)
+    n_classes = len(artifact.class_names)
+    artifact.oof_probs["A"] = compute_oof_probabilities(artifact.embeddings["A"][train], labels, n_classes, seed=42)
+    artifact.oof_probs["B"] = compute_oof_probabilities(artifact.embeddings["B"][train], labels, n_classes, seed=42)
+    _, eta_hat = estimate_confident_joint_and_noise_rate(labels, artifact.oof_probs["A"])
+    artifact.estimated_noise_rate = float(eta_hat)
     artifact.view_scores["v1"] = compute_v1_scores(artifact)
-    artifact.view_scores["v2"] = compute_v2_scores(artifact, "A", k=10)
-    artifact.view_scores["v2_B"] = compute_v2_scores(artifact, "B", k=10)
+    artifact.view_scores["v2"] = compute_v2_scores(artifact, "A", k=15)
+    artifact.view_scores["v2_B"] = compute_v2_scores(artifact, "B", k=15)
     artifact.view_scores["v3"] = compute_v3_scores(artifact)
     compute_rrf_fusion(artifact)
     return artifact

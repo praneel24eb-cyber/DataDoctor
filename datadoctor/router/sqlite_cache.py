@@ -9,13 +9,13 @@ from typing import Any, Dict, Optional, Union
 
 
 class LLMCacheDB:
-    """Cache responses by sample, clean-medoid context, model, and prompt mode.
+    """Cache responses by sample, clean-medoid context, model, prompt mode, and prompt hash.
 
-    The context hash intentionally does not include a random seed.  Static clean
-    medoids therefore let equivalent samples reuse a response across benchmark
-    seeds without allowing a response generated for an anchored prompt to leak
-    into a blind prompt.
+    Uses ``llm_cache_v2`` so legacy ``llm_cache`` tables lacking ``prompt_hash``
+    are left untouched while stale responses never survive template/temperature/parser changes.
     """
+
+    TABLE_NAME = "llm_cache_v2"
 
     def __init__(self, db_path: Union[str, Path] = ".cache/datadoctor/llm_cache.db"):
         self.db_path = Path(db_path)
@@ -30,13 +30,15 @@ class LLMCacheDB:
     def _init_db(self) -> None:
         conn = self._connect()
         try:
+            # Always create llm_cache_v2; leave any pre-existing legacy llm_cache untouched.
             conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS llm_cache (
+                f"""
+                CREATE TABLE IF NOT EXISTS {self.TABLE_NAME} (
                     sample_sha1 TEXT NOT NULL,
                     medoids_hash TEXT NOT NULL,
                     model_id TEXT NOT NULL,
                     prompt_mode TEXT NOT NULL,
+                    prompt_hash TEXT NOT NULL DEFAULT '',
                     prompt_text TEXT NOT NULL,
                     raw_response TEXT NOT NULL,
                     suggested_label TEXT NOT NULL,
@@ -45,7 +47,7 @@ class LLMCacheDB:
                     input_tokens INTEGER NOT NULL DEFAULT 0,
                     output_tokens INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
-                    PRIMARY KEY (sample_sha1, medoids_hash, model_id, prompt_mode)
+                    PRIMARY KEY (sample_sha1, medoids_hash, model_id, prompt_mode, prompt_hash)
                 )
                 """
             )
@@ -54,18 +56,23 @@ class LLMCacheDB:
             conn.close()
 
     def get(
-        self, sample_sha1: str, medoids_hash: str, model_id: str, prompt_mode: str = "blind"
+        self,
+        sample_sha1: str,
+        medoids_hash: str,
+        model_id: str,
+        prompt_mode: str = "blind",
+        prompt_hash: str = "",
     ) -> Optional[Dict[str, Any]]:
         conn = self._connect()
         try:
             row = conn.execute(
-                """
+                f"""
                 SELECT suggested_label, confidence, rationale, input_tokens,
                        output_tokens, raw_response
-                FROM llm_cache
-                WHERE sample_sha1 = ? AND medoids_hash = ? AND model_id = ? AND prompt_mode = ?
+                FROM {self.TABLE_NAME}
+                WHERE sample_sha1 = ? AND medoids_hash = ? AND model_id = ? AND prompt_mode = ? AND prompt_hash = ?
                 """,
-                (sample_sha1, medoids_hash, model_id, prompt_mode),
+                (sample_sha1, medoids_hash, model_id, prompt_mode, prompt_hash),
             ).fetchone()
         finally:
             conn.close()
@@ -84,22 +91,24 @@ class LLMCacheDB:
         rationale: str,
         input_tokens: int = 0,
         output_tokens: int = 0,
+        prompt_hash: str = "",
     ) -> None:
         conn = self._connect()
         try:
             conn.execute(
-                """
-                INSERT OR REPLACE INTO llm_cache (
-                    sample_sha1, medoids_hash, model_id, prompt_mode, prompt_text,
+                f"""
+                INSERT OR REPLACE INTO {self.TABLE_NAME} (
+                    sample_sha1, medoids_hash, model_id, prompt_mode, prompt_hash, prompt_text,
                     raw_response, suggested_label, confidence, rationale,
                     input_tokens, output_tokens, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sample_sha1,
                     medoids_hash,
                     model_id,
                     prompt_mode,
+                    prompt_hash,
                     prompt_text,
                     raw_response,
                     suggested_label,
@@ -118,7 +127,7 @@ class LLMCacheDB:
         conn = self._connect()
         try:
             row = conn.execute(
-                "SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COUNT(*) FROM llm_cache"
+                f"SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COUNT(*) FROM {self.TABLE_NAME}"
             ).fetchone()
         finally:
             conn.close()

@@ -84,7 +84,7 @@ def load_ag_news(
     sha1_hashes = np.array([compute_sha1_hash(t) for t in all_texts], dtype="<U40")
     is_noisy = np.zeros(n_train, dtype=bool)
 
-    return DatasetArtifact(
+    artifact = DatasetArtifact(
         dataset_name="ag_news",
         modality="text",
         sample_ids=sample_ids,
@@ -97,6 +97,38 @@ def load_ag_news(
         is_noisy=is_noisy,
         meta={"subsample_train": subsample_train, "seed": seed},
     )
+    artifact.validate("loaded")
+    return artifact
+
+
+def _map_labels(raw_values: List, class_names: Optional[List] = None):
+    """Validate and map arbitrary labels to contiguous 0..C-1 integers."""
+    if class_names is None:
+        try:
+            ordered = sorted(set(raw_values))
+        except TypeError:
+            ordered = sorted(set(raw_values), key=str)
+        str_names = [str(v) for v in ordered]
+        val_to_idx = {v: i for i, v in enumerate(ordered)}
+        str_to_idx = {str(v): i for i, v in enumerate(ordered)}
+    else:
+        str_names = [str(c) for c in class_names]
+        val_to_idx = {c: i for i, c in enumerate(class_names)}
+        str_to_idx = {str(c): i for i, c in enumerate(class_names)}
+
+    mapped = []
+    offending = []
+    for val in raw_values:
+        if val in val_to_idx:
+            mapped.append(val_to_idx[val])
+        elif str(val) in str_to_idx:
+            mapped.append(str_to_idx[str(val)])
+        else:
+            offending.append(val)
+    if offending:
+        unique_bad = sorted({repr(x) for x in offending})
+        raise ValueError(f"Labels not found in class_names {str_names}: {unique_bad}")
+    return np.array(mapped, dtype=np.int64), str_names, str_to_idx
 
 
 def load_from_dataframe(
@@ -104,6 +136,7 @@ def load_from_dataframe(
     text_col: str,
     label_col: str,
     split_col: Optional[str] = None,
+    true_label_col: Optional[str] = None,
     dataset_name: str = "custom_text",
     class_names: Optional[List[str]] = None,
     train_ratio: float = 0.8,
@@ -111,23 +144,21 @@ def load_from_dataframe(
 ) -> DatasetArtifact:
     """Constructs a DatasetArtifact from a pandas DataFrame for text classification."""
     texts = df[text_col].astype(str).tolist()
-    labels_raw = df[label_col].values
+    labels_raw = df[label_col].tolist()
 
-    if class_names is None:
-        class_names = sorted(list(set(labels_raw)))
-    label_to_idx = {name: i for i, name in enumerate(class_names)}
-    
-    if np.issubdtype(labels_raw.dtype, np.integer):
-        numeric_labels = labels_raw.astype(np.int64)
-    else:
-        numeric_labels = np.array([label_to_idx[y] for y in labels_raw], dtype=np.int64)
+    numeric_labels, str_class_names, str_to_idx = _map_labels(labels_raw, class_names=class_names)
 
     n_total = len(texts)
     sample_ids = np.arange(n_total, dtype=np.int64)
     sha1_hashes = np.array([compute_sha1_hash(t) for t in texts], dtype="<U40")
 
-    if split_col is not None and split_col in df.columns:
-        split = df[split_col].values.astype(str)
+    if split_col is not None:
+        if split_col not in df.columns:
+            raise KeyError(f"split_col {split_col!r} not found in DataFrame.")
+        split = np.array([str(s) for s in df[split_col].tolist()])
+        invalid_splits = set(split.tolist()) - {"train", "test"}
+        if invalid_splits:
+            raise ValueError(f"Invalid split values: {sorted(invalid_splits)}. Expected subset of {{'train', 'test'}}.")
     else:
         rng = np.random.default_rng(seed)
         shuffled = rng.permutation(n_total)
@@ -135,21 +166,35 @@ def load_from_dataframe(
         split = np.array(["test"] * n_total)
         split[shuffled[:n_train]] = "train"
 
-    n_train_actual = int(np.sum(split == "train"))
-    is_noisy = np.zeros(n_train_actual, dtype=bool)
+    train_mask = split == "train"
+    if int(np.sum(train_mask)) < 1:
+        raise ValueError("Dataset must contain at least 1 training sample.")
+    if len(np.unique(numeric_labels[train_mask])) < 2:
+        raise ValueError("Training split must contain at least 2 distinct classes.")
 
-    return DatasetArtifact(
+    true_labels: Optional[np.ndarray] = None
+    is_noisy: Optional[np.ndarray] = None
+    if true_label_col is not None:
+        if true_label_col not in df.columns:
+            raise KeyError(f"true_label_col {true_label_col!r} not found in DataFrame.")
+        true_labels, _, _ = _map_labels(df[true_label_col].tolist(), class_names=str_class_names)
+        is_noisy = numeric_labels[train_mask] != true_labels[train_mask]
+
+    artifact = DatasetArtifact(
         dataset_name=dataset_name,
         modality="text",
         sample_ids=sample_ids,
         split=split,
         raw_references=texts,
         sha1_hashes=sha1_hashes,
-        class_names=[str(c) for c in class_names],
+        class_names=str_class_names,
         given_labels=numeric_labels.copy(),
-        true_labels=numeric_labels.copy(),
+        true_labels=true_labels,
         is_noisy=is_noisy,
+        meta={"label_mapping": dict(str_to_idx)},
     )
+    artifact.validate("loaded")
+    return artifact
 
 
 def load_from_csv(
@@ -157,6 +202,7 @@ def load_from_csv(
     text_col: str,
     label_col: str,
     split_col: Optional[str] = None,
+    true_label_col: Optional[str] = None,
     dataset_name: Optional[str] = None,
     **kwargs,
 ) -> DatasetArtifact:
@@ -164,5 +210,13 @@ def load_from_csv(
     filepath = Path(filepath)
     df = pd.read_csv(filepath)
     name = dataset_name or filepath.stem
-    return load_from_dataframe(df, text_col=text_col, label_col=label_col, split_col=split_col, dataset_name=name, **kwargs)
+    return load_from_dataframe(
+        df,
+        text_col=text_col,
+        label_col=label_col,
+        split_col=split_col,
+        true_label_col=true_label_col,
+        dataset_name=name,
+        **kwargs,
+    )
 

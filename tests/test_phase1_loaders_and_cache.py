@@ -134,6 +134,7 @@ def test_verify_cifar10n_rates_fail_on_wrong_count():
 # 3.  AG News loader — stratified 20k subset
 # ─────────────────────────────────────────────────────────────────────────────
 
+@pytest.mark.network
 def test_ag_news_loader_shape_and_stratification():
     """
     Gate 1:  load_ag_news(subsample_train=20000, seed=42) must produce:
@@ -142,6 +143,7 @@ def test_ag_news_loader_shape_and_stratification():
       • exactly 5 000 samples per class in the training split
       • all SHA-1 hashes unique within each split
     """
+    pytest.importorskip("datasets")
     artifact = load_ag_news(subsample_train=20_000, seed=42)
 
     assert artifact.n_train == 20_000, f"Expected 20000 train, got {artifact.n_train}"
@@ -166,10 +168,12 @@ def test_ag_news_loader_shape_and_stratification():
         "Duplicate SHA-1 hashes found in the test split"
 
 
+@pytest.mark.network
 def test_ag_news_true_labels_equal_given_labels_on_test():
     """
     PRD invariant:  for split == 'test', given_labels[i] == true_labels[i] always.
     """
+    pytest.importorskip("datasets")
     artifact = load_ag_news(subsample_train=20_000, seed=42)
     test_mask = artifact.test_mask
     assert np.all(

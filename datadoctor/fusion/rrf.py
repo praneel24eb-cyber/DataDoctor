@@ -136,8 +136,14 @@ def compute_rrf_fusion(artifact: DatasetArtifact, kappa: int = 60) -> DatasetArt
 
     ablations: Dict[str, np.ndarray] = {
         "rrf_v1_v2_v3": default.copy(),
+        "rrf_v1_v2": reciprocal_rank_fusion(
+            artifact.view_ranks, ("v1", "v2"), kappa=kappa, secondary_scores=v1_scores
+        ),
         "rrf_v1_v3": reciprocal_rank_fusion(
             artifact.view_ranks, ("v1", "v3"), kappa=kappa, secondary_scores=v1_scores
+        ),
+        "rrf_v2_v3": reciprocal_rank_fusion(
+            artifact.view_ranks, ("v2", "v3"), kappa=kappa, secondary_scores=v1_scores
         ),
     }
     if "v2_B" in artifact.view_ranks:

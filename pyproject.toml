@@ -37,7 +37,8 @@ baselines = [
 ]
 dev = [
     "pytest>=7.0.0",
-    "pytest-cov>=4.0.0"
+    "pytest-cov>=4.0.0",
+    "datasets>=2.14.0,<4.0.0"
 ]
 ui = [
     "streamlit>=1.30.0"
@@ -55,4 +56,11 @@ llm = [
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["datadoctor*"]
+
+[tool.pytest.ini_options]
+addopts = "-m 'not network and not slow'"
+markers = [
+    "network: tests that download datasets or models over the network",
+    "slow: tests that take longer than ~30 seconds",
+]
 

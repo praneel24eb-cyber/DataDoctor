@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Dict, Optional
+from typing import Dict, Literal, Optional
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression
@@ -81,8 +81,20 @@ def _ensemble_labels(artifact: DatasetArtifact, train_labels: np.ndarray) -> np.
     return candidate_scores.argmax(axis=1).astype(np.int64)
 
 
-def llm_priority_order(artifact: DatasetArtifact, base_order: Optional[np.ndarray] = None) -> np.ndarray:
-    """Build the PRD's train-local auto-flag/accepted-LLM/fallback ordering."""
+def llm_priority_order(
+    artifact: DatasetArtifact,
+    base_order: Optional[np.ndarray] = None,
+    llm_confirmed_policy: Literal["demote", "ignore"] = "demote",
+) -> np.ndarray:
+    """Build the PRD's train-local auto-flag/accepted-LLM/fallback(/demoted) ordering.
+
+    Accepted LLM predictions require ``llm_suggested_label != given_label`` (disagreement)
+    and ``confidence >= 0.60``. Under ``llm_confirmed_policy == 'demote'``, samples where
+    the LLM agrees with the given label at ``confidence >= 0.60`` are placed at the end of
+    the repair priority order instead of consuming repair budget or ensemble relabelling.
+    """
+    if llm_confirmed_policy not in {"demote", "ignore"}:
+        raise ValueError(f"Unknown llm_confirmed_policy: {llm_confirmed_policy!r}")
     n_train = artifact.n_train
     base = _ranking_from_artifact(artifact) if base_order is None else np.asarray(base_order)
     if base.shape != (n_train,):
@@ -104,13 +116,23 @@ def llm_priority_order(artifact: DatasetArtifact, base_order: Optional[np.ndarra
     )
     if confidence.shape != (n_train,) or labels.shape != (n_train,):
         raise ValueError("LLM outputs must be train-local")
-    accepted_llm = (bucket == "llm_judge") & (labels >= 0) & (confidence >= 0.60)
+
+    given_train = np.asarray(artifact.given_labels[artifact.train_mask], dtype=np.int64)
+    routed_valid = (bucket == "llm_judge") & (labels >= 0) & (confidence >= 0.60)
+    accepted_llm = routed_valid & (labels != given_train)
+    confirmed_llm = routed_valid & (labels == given_train)
     auto_flag = bucket == "auto_flag"
-    fallback = ~(auto_flag | accepted_llm)
+
     fused = np.asarray(artifact.fused_score) if artifact.fused_score is not None else -base.astype(float)
     auto_order = base[auto_flag[base]]
     llm_indices = np.flatnonzero(accepted_llm)
     llm_order = llm_indices[np.argsort(-(confidence[llm_indices] * fused[llm_indices]), kind="mergesort")]
+
+    if llm_confirmed_policy == "demote":
+        fallback = ~(auto_flag | accepted_llm | confirmed_llm)
+        demoted_order = base[confirmed_llm[base]]
+        return np.concatenate((auto_order, llm_order, base[fallback[base]], demoted_order)).astype(np.int64, copy=False)
+    fallback = ~(auto_flag | accepted_llm)
     return np.concatenate((auto_order, llm_order, base[fallback[base]])).astype(np.int64, copy=False)
 
 
@@ -146,11 +168,28 @@ def review_recovery_bounds(
     return result
 
 
+def _resolve_ranking(artifact: DatasetArtifact, ranking: Optional[np.ndarray]) -> np.ndarray:
+    if ranking is None:
+        return _ranking_from_artifact(artifact)
+    n_train = artifact.n_train
+    arr = np.asarray(ranking)
+    if arr.shape != (n_train,):
+        raise ValueError(f"ranking must have shape ({n_train},), got {arr.shape}")
+    if np.issubdtype(arr.dtype, np.integer) and set(arr.tolist()) == set(range(n_train)):
+        return arr.astype(np.int64, copy=False)
+    scores = np.asarray(arr, dtype=np.float64)
+    if not np.all(np.isfinite(scores)):
+        raise ValueError("ranking scores must be finite")
+    return np.argsort(-scores, kind="mergesort")
+
+
 def evaluate_review_budget_curve(
     artifact: DatasetArtifact,
     budgets: Optional[Sequence[float]] = None,
     modes: Optional[Sequence[str]] = None,
     backbone_key: str = "A",
+    llm_confirmed_policy: Literal["demote", "ignore"] = "demote",
+    ranking: Optional[np.ndarray] = None,
 ) -> Dict[str, Dict[float, float]]:
     """Evaluate repairs on test data while mutating only train-local label copies.
 
@@ -164,6 +203,8 @@ def evaluate_review_budget_curve(
     allowed = {"oracle_relabel", "remove", "ensemble_argmax_relabel", "llm_relabel"}
     if not set(mode_values).issubset(allowed):
         raise ValueError(f"Unknown repair mode(s): {set(mode_values) - allowed}")
+    if llm_confirmed_policy not in {"demote", "ignore"}:
+        raise ValueError(f"Unknown llm_confirmed_policy: {llm_confirmed_policy!r}")
     if "llm_relabel" in mode_values and any(float(budget) > LLM_BUDGET_CAP for budget in budget_values):
         raise ValueError("llm_relabel is capped at the matched LLM budget B=2%; use ensemble_argmax_relabel above 2%.")
     if artifact.true_labels is None:
@@ -183,9 +224,9 @@ def evaluate_review_budget_curve(
     y_clean_train = artifact.true_labels[train_mask]
     # Never evaluate against a potentially stale/corrupted `given_labels[test]`.
     y_clean_test = artifact.true_labels[test_mask]
-    base_order = _ranking_from_artifact(artifact)
+    base_order = _resolve_ranking(artifact, ranking)
     ensemble = _ensemble_labels(artifact, y_train)
-    llm_order = llm_priority_order(artifact, base_order)
+    llm_order = llm_priority_order(artifact, base_order, llm_confirmed_policy=llm_confirmed_policy)
     noisy = (
         np.asarray(artifact.is_noisy, dtype=bool)
         if artifact.is_noisy is not None
@@ -215,17 +256,25 @@ def evaluate_review_budget_curve(
                 elif mode == "ensemble_argmax_relabel":
                     repaired[indices] = ensemble[indices]
                 else:  # llm_relabel
-                    repaired[indices] = ensemble[indices]
                     if artifact.llm_suggested_label is not None and artifact.llm_confidence is not None:
-                        accepted = (
+                        routed = (
                             (np.asarray(artifact.route_bucket) == "llm_judge")
                             if artifact.route_bucket is not None
                             else np.zeros(n_train, dtype=bool)
                         )
-                        accepted &= np.asarray(artifact.llm_suggested_label) >= 0
-                        accepted &= np.asarray(artifact.llm_confidence) >= 0.60
+                        llm_lbl = np.asarray(artifact.llm_suggested_label, dtype=np.int64)
+                        llm_conf = np.asarray(artifact.llm_confidence, dtype=np.float64)
+                        valid_llm = routed & (llm_lbl >= 0) & (llm_conf >= 0.60)
+                        accepted = valid_llm & (llm_lbl != y_train)
+                        confirmed = valid_llm & (llm_lbl == y_train)
+                        if llm_confirmed_policy == "demote":
+                            repaired[indices] = np.where(confirmed[indices], y_train[indices], ensemble[indices])
+                        else:
+                            repaired[indices] = ensemble[indices]
                         use_llm = indices[accepted[indices]]
-                        repaired[use_llm] = np.asarray(artifact.llm_suggested_label)[use_llm]
+                        repaired[use_llm] = llm_lbl[use_llm]
+                    else:
+                        repaired[indices] = ensemble[indices]
                 score = _fit_and_eval_linear_classifier(
                     x_train, repaired, x_test, y_clean_test, n_classes
                 )
