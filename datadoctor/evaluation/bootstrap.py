@@ -34,15 +34,16 @@ def compute_bootstrap_ci(
 def paired_wilcoxon_test(
     scores_a: np.ndarray,
     scores_b: np.ndarray,
-) -> Tuple[float, float]:
+) -> Tuple[float, float, int]:
     """Computes paired Wilcoxon signed-rank test between two sets of paired metrics.
     
     Returns:
         (statistic, p_value)
     """
     diff = scores_a - scores_b
-    if np.all(diff == 0):
-        return 0.0, 1.0
-    res = wilcoxon(scores_a, scores_b)
-    return float(res.statistic), float(res.pvalue)
+    nonzero = int(np.count_nonzero(diff))
+    if nonzero == 0:
+        return 0.0, 1.0, 0
+    res = wilcoxon(scores_a, scores_b, zero_method="wilcox")
+    return float(res.statistic), float(res.pvalue), nonzero
 

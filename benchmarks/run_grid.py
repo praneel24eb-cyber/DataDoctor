@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import cProfile
 import hashlib
+import json
+import logging
 from pathlib import Path
 import sys
 from typing import Any, Dict, Iterable, List, Optional, Sequence
@@ -82,12 +85,14 @@ def _attach_benchmark_embeddings(
                     backbone,
                     cache_path=_cache_path(artifact, backbone, cache_dir, fit_scope="fit=train"),
                     fit_mask=artifact.train_mask,
+                    model_revision=str(dataset_config.get(f"backbone_{role}_revision", "main")),
                 )
             else:
                 artifact.embeddings[role] = extract_text_embeddings(
                     artifact.raw_references,
                     backbone,
                     cache_path=_cache_path(artifact, backbone, cache_dir),
+                    model_revision=str(dataset_config.get(f"backbone_{role}_revision", "main")),
                 )
     elif modality == "vision":
         if images is None:
@@ -97,7 +102,8 @@ def _attach_benchmark_embeddings(
         for role in roles:
             backbone = dataset_config[f"backbone_{role}"]
             artifact.embeddings[role] = extract_vision_embeddings(
-                images, backbone, cache_path=_cache_path(artifact, backbone, cache_dir)
+                images, backbone, cache_path=_cache_path(artifact, backbone, cache_dir),
+                model_revision=str(dataset_config.get(f"backbone_{role}_revision", "main")),
             )
     else:  # pragma: no cover
         raise ValueError(f"Unsupported modality: {modality}")
@@ -187,7 +193,19 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser.add_argument("--only-cells", help="Optional key=value filter, e.g. 'noise_type=idn,noise_rate=0.2'.")
     parser.add_argument("--max-cells", type=int, help="Optional cap on expanded cells (useful for staged/resume runs).")
     parser.add_argument("--data-root", default="data", help="Local CIFAR data directory.")
+    parser.add_argument("--profile", nargs="?", const="reports/profile.pstats", help="Profile a single cell and save cProfile output.")
+    parser.add_argument("--log-json", action="store_true", help="Emit structured JSON log records.")
     args = parser.parse_args(argv)
+
+    class JsonFormatter(logging.Formatter):
+        def format(self, record):
+            return json.dumps({"time": self.formatTime(record), "level": record.levelname, "logger": record.name, "message": record.getMessage()})
+    handler = logging.StreamHandler()
+    handler.setFormatter(JsonFormatter() if args.log_json else logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    root_logger = logging.getLogger()
+    root_logger.handlers.clear()
+    root_logger.addHandler(handler)
+    root_logger.setLevel(logging.INFO)
 
     config_path = Path(args.config)
     provider_override = None if args.provider == "auto" else args.provider
@@ -198,17 +216,19 @@ def main(argv: Iterable[str] | None = None) -> int:
         provider_override = "synthetic"
 
     config = load_grid_config(config_path)
-    outputs = run_grid(
-        config,
-        args.output_dir,
-        config_path=config_path,
-        provider_override=provider_override,
-        data_root=args.data_root,
-        datasets=args.datasets,
-        only_cells=args.only_cells,
-        max_cells=args.max_cells,
-        cli_args=vars(args),
-    )
+    runner_kwargs = dict(config_path=config_path, provider_override=provider_override,
+        data_root=args.data_root, datasets=args.datasets, only_cells=args.only_cells,
+        max_cells=min(args.max_cells, 1) if args.profile and args.max_cells is not None else (1 if args.profile else args.max_cells),
+        cli_args=vars(args))
+    if args.profile:
+        profiler = cProfile.Profile()
+        outputs = profiler.runcall(run_grid, config, args.output_dir, **runner_kwargs)
+        profile_path = Path(args.profile)
+        profile_path.parent.mkdir(parents=True, exist_ok=True)
+        profiler.dump_stats(profile_path)
+        logging.getLogger(__name__).info("Wrote profile to %s", profile_path)
+    else:
+        outputs = run_grid(config, args.output_dir, **runner_kwargs)
     n_method = len(outputs.get("method_results", pd.DataFrame()))
     n_grid = len(outputs.get("grid_results", pd.DataFrame()))
     print(f"Completed grid in {Path(args.output_dir)}: {n_grid} cell(s), {n_method} method row(s).")

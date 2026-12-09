@@ -62,6 +62,15 @@ def test_identical_vectors_reloaded_similarity():
         assert cos_sim >= 0.99999, f"Cosine similarity degraded below 0.99999: {cos_sim}"
 
 
+def test_embedding_cache_metadata_mismatch_is_rejected(tmp_path):
+    path = tmp_path / "features.npy"
+    metadata = {"format_version": 2, "content_sha1": "abc", "backbone_id": "test"}
+    save_cached_embeddings(path, np.eye(3, dtype=np.float32), metadata=metadata)
+    assert load_cached_embeddings(path, expected_metadata=metadata).shape == (3, 3)
+    with pytest.raises(ValueError, match="metadata mismatch"):
+        load_cached_embeddings(path, expected_metadata={**metadata, "content_sha1": "stale"})
+
+
 def test_verify_cifar10n_rates_exact():
     """Gate 1 Assertion: verify_cifar10n_rates() verifies 9.03%, 17.23%, 40.21%
     with strict assertion errors on deviations.

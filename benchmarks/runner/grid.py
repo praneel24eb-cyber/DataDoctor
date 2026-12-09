@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -187,6 +188,7 @@ def run_grid(
         cell_dir = cells_dir / cell_id
         if cell_is_done(cell_dir):
             n_skipped += 1
+            logging.getLogger(__name__).info("Resume skip cell %s", cell_id)
             continue
         ds_name = str(cell["dataset"])
         if ds_name not in providers:
@@ -196,6 +198,7 @@ def run_grid(
         result = run_cell(cell, config, providers[ds_name], cache_dir, cell_id=cell_id)
         write_cell_outputs(cell_dir, result)
         n_completed += 1
+        logging.getLogger(__name__).info("Completed cell %s", cell_id)
 
     outputs = _concatenate_completed_cells(cells_dir, out_path)
     finished_at = datetime.now(timezone.utc).isoformat()

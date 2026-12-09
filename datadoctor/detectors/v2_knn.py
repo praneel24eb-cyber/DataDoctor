@@ -1,8 +1,8 @@
-from collections import defaultdict
 from pathlib import Path
 from typing import Optional, Union, Tuple
 import warnings
 import numpy as np
+import torch
 
 from datadoctor.schema import DatasetArtifact, KNNIndexData
 
@@ -35,41 +35,41 @@ def build_knn_index(
     sims_out = np.zeros((n_samples, actual_k), dtype=np.float32)
     valid_out = np.zeros((n_samples, actual_k), dtype=bool)
 
-    hash_to_indices = defaultdict(list)
-    for idx, h in enumerate(sha1_hashes_train):
-        hash_to_indices[str(h)].append(idx)
-
-    # Fast chunked dot product
+    # Chunked torch top-k moves the expensive selection into optimized kernels.
+    # CPU is the default for this moderate-sized index; CUDA can be selected by
+    # setting the optional DATA_DOCTOR_KNN_DEVICE environment variable.
+    import os
+    device = os.getenv("DATA_DOCTOR_KNN_DEVICE", "cuda" if torch.cuda.is_available() else "cpu")
+    device = torch.device(device)
+    emb_tensor = torch.as_tensor(embeddings_train, dtype=torch.float32, device=device)
+    hash_array = np.asarray(sha1_hashes_train).astype(str)
     for start in range(0, n_samples, batch_size):
         end = min(start + batch_size, n_samples)
-        chunk = embeddings_train[start:end]
-        sims_chunk = np.dot(chunk, embeddings_train.T)  # Shape: (B, N)
+        with torch.no_grad():
+            sims_chunk = emb_tensor[start:end] @ emb_tensor.T
+            row_ids = torch.arange(start, end, device=device)
+            sims_chunk[torch.arange(end - start, device=device), row_ids] = -torch.inf
+            # Hash masking must happen before top-k so exact copies do not evict
+            # useful distinct neighbours from the candidate list.
+            for local_idx, global_idx in enumerate(range(start, end)):
+                dup_indices = np.flatnonzero(hash_array == hash_array[global_idx])
+                sims_chunk[local_idx, torch.as_tensor(dup_indices, device=device)] = -torch.inf
+            top_vals, top_indices = torch.topk(sims_chunk, k=actual_k, dim=1, largest=True, sorted=True)
+            top_vals = top_vals.cpu().numpy()
+            top_indices = top_indices.cpu().numpy()
 
         for local_idx in range(end - start):
             global_idx = start + local_idx
-            i_hash = str(sha1_hashes_train[global_idx])
-            sims_i = sims_chunk[local_idx].copy()
-
-            # Mask self and every exact SHA-1 duplicate BEFORE top-k selection
-            same_hash_idx = hash_to_indices[i_hash]
-            sims_i[same_hash_idx] = -np.inf
-            sims_i[global_idx] = -np.inf
-
-            finite_count = int(np.sum(np.isfinite(sims_i)))
-            take = min(actual_k, finite_count)
-            if take == 0:
-                continue
-
-            if take < n_samples:
-                cand = np.argpartition(-sims_i, take - 1)[:take]
-            else:
-                cand = np.arange(n_samples)
-            cand = cand[np.isfinite(sims_i[cand])]
-            cand = cand[np.argsort(-sims_i[cand], kind="mergesort")[:take]]
+            cand = top_indices[local_idx]
+            sims_i = top_vals[local_idx]
+            valid = np.isfinite(sims_i) & (cand != global_idx)
+            cand, sims_i = cand[valid], sims_i[valid]
+            order = np.argsort(-sims_i, kind="mergesort")
+            cand, sims_i = cand[order], sims_i[order]
 
             n_valid = len(cand)
             indices_out[global_idx, :n_valid] = cand.astype(np.int32)
-            sims_out[global_idx, :n_valid] = sims_i[cand].astype(np.float32)
+            sims_out[global_idx, :n_valid] = sims_i.astype(np.float32)
             valid_out[global_idx, :n_valid] = True
 
     return KNNIndexData(indices=indices_out, similarities=sims_out, valid=valid_out)

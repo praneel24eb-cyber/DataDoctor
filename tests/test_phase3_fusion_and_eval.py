@@ -60,8 +60,8 @@ def test_phase3_metrics_cis_wilcoxon_and_spearman_matrices():
         lambda y, s: float(np.mean((s > .5) == y)), noisy, scores, n_bootstraps=40, seed=1
     )
     assert lower <= point <= upper
-    statistic, p_value = paired_wilcoxon_test(np.array([.9, .8, .7]), np.array([.7, .6, .5]))
-    assert statistic >= 0 and 0 <= p_value <= 1
+    statistic, p_value, n_nonzero = paired_wilcoxon_test(np.array([.9, .8, .7]), np.array([.7, .6, .5]))
+    assert statistic >= 0 and 0 <= p_value <= 1 and n_nonzero == 3
 
 
 def test_phase3_review_recovery_reports_random_and_oracle_bounds():

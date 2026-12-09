@@ -29,5 +29,5 @@ jobs:
       - name: Run smoke benchmark pipeline
         run: |
           python benchmarks/run_grid.py --config configs/grid_smoke.yaml --provider synthetic --output-dir reports/smoke
-          python benchmarks/run_budget_curve.py --smoke-test --output reports/smoke/budget_curves.csv
-          python benchmarks/make_figures.py --results reports/smoke/grid_results.csv --budget-curves reports/smoke/budget_curves.csv --output-dir reports/smoke/figures
+          python benchmarks/aggregate.py --input-dir reports/smoke
+          python benchmarks/make_figures.py --input-dir reports/smoke --output-dir reports/smoke/figures

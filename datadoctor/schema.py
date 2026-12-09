@@ -293,6 +293,8 @@ class DatasetArtifact:
         t_mask = self.train_mask
         data = {
             "sample_id": self.sample_ids[t_mask],
+            "sample_sha1": self.sha1_hashes[t_mask],
+            "reference": [self.raw_references[i] for i in np.flatnonzero(t_mask)],
             "given_label": self.given_labels[t_mask],
         }
         if self.true_labels is not None:
@@ -321,5 +323,8 @@ class DatasetArtifact:
             data["llm_confidence"] = self.llm_confidence
         if self.llm_rationale is not None:
             data["llm_rationale"] = self.llm_rationale
+        judge_meta = self.meta.get("llm_judge", {})
+        if "reference_pool_degraded" in judge_meta:
+            data["reference_pool_degraded"] = bool(judge_meta["reference_pool_degraded"])
         return pd.DataFrame(data)
 

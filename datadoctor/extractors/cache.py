@@ -1,4 +1,6 @@
 import hashlib
+import json
+import os
 from pathlib import Path
 from typing import Union
 import numpy as np
@@ -23,7 +25,7 @@ def compute_sha1_hash(data: Union[str, bytes, np.ndarray]) -> str:
         raise TypeError(f"Unsupported data type for hashing: {type(data)}")
 
 
-def save_cached_embeddings(path: Union[str, Path], emb: np.ndarray) -> Path:
+def save_cached_embeddings(path: Union[str, Path], emb: np.ndarray, metadata: dict | None = None) -> Path:
     """Saves embeddings to disk in float16 precision to minimize footprint.
     
     Embeddings are L2 normalized before saving.
@@ -36,11 +38,17 @@ def save_cached_embeddings(path: Union[str, Path], emb: np.ndarray) -> Path:
     normed_emb = emb / np.maximum(norms, 1e-12)
     
     # Save as float16
-    np.save(path, normed_emb.astype(np.float16))
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp.npy")
+    np.save(tmp, normed_emb.astype(np.float16))
+    os.replace(tmp, path)
+    sidecar = path.with_suffix(path.suffix + ".json")
+    meta_tmp = sidecar.with_name(f".{sidecar.name}.{os.getpid()}.tmp")
+    meta_tmp.write_text(json.dumps(metadata or {"format_version": 1, "shape": list(emb.shape)}, sort_keys=True, indent=2), encoding="utf-8")
+    os.replace(meta_tmp, sidecar)
     return path
 
 
-def load_cached_embeddings(path: Union[str, Path]) -> np.ndarray:
+def load_cached_embeddings(path: Union[str, Path], expected_metadata: dict | None = None) -> np.ndarray:
     """Loads cached embeddings, casts to float32 and restores strict unit L2 norm.
     
     MANDATORY INVARIANT: float16 quantization drift can degrade unit-norm dot products.
@@ -48,6 +56,14 @@ def load_cached_embeddings(path: Union[str, Path]) -> np.ndarray:
     Z <- Z / max(||Z||_2, 1e-12)
     """
     path = Path(path)
+    path = Path(path)
+    if expected_metadata is not None:
+        sidecar = path.with_suffix(path.suffix + ".json")
+        if not sidecar.exists():
+            raise ValueError(f"Embedding cache metadata missing for {path}; re-extraction required.")
+        actual = json.loads(sidecar.read_text(encoding="utf-8"))
+        if actual != expected_metadata:
+            raise ValueError(f"Embedding cache metadata mismatch for {path}; re-extraction required.")
     emb = np.load(path).astype(np.float32)
     norms = np.linalg.norm(emb, axis=1, keepdims=True)
     return emb / np.maximum(norms, 1e-12)

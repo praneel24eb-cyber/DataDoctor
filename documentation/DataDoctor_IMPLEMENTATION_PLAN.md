@@ -339,11 +339,11 @@ Save PNG at 180 dpi and PDF. Use consistent method colours across all figures, d
 ---
 
 ### WP6 — Integration tests and reproducibility
-- [ ] `tests/test_integration_runner.py` (mark `slow` only if > 30 s): smoke grid → aggregate → figures, end-to-end, offline.
-- [ ] Resume test from WP2.
-- [ ] Determinism test: two smoke runs with the same config give identical `method_results.csv` (up to float tolerance 1e-9).
-- [ ] Isolation test: mutate test-split labels in the synthetic provider and assert that all detection outputs are unchanged.
-- [ ] Update the README "Reproducible Benchmark Reports" section with the new commands. Remove the hard-coded pytest output block and the static "tests passing" badge claim (or link it to CI).
+- [x] `tests/test_integration_runner.py`: smoke grid → aggregate → figures, end-to-end, offline.
+- [x] Resume test from WP2.
+- [x] Determinism test: two smoke runs with the same config give identical `method_results.csv` (up to float tolerance 1e-9).
+- [x] Isolation test: mutate test-split labels in the synthetic provider and assert that all detection outputs are unchanged.
+- [x] Update the README report commands; remove the hard-coded pytest output and static test badge.
 
 ---
 
@@ -368,11 +368,13 @@ Before step 1, add a hygiene scan of clean AG News and CIFAR-10 and save `report
 
 **Accept:** `reports/full/stats/summary.csv` covers all 210 cells. Every figure in WP5 exists for real data. `run_manifest.json` files are present.
 
+**Execution status (2026-12-09):** the offline smoke grid, aggregate, figures, and mock LLM path have been run. The real run was attempted for the first AG News cell but could not load the dataset because `huggingface.co` DNS/network access was unavailable in the execution environment. No synthetic output is being presented as real-data evidence; WP7 and the research definition of done remain open until the real datasets/backbones are available and the 210 cells finish.
+
 ---
 
 ### WP8 — Product: reviewer workflow (P2, after WP7)
 
-#### 8.1 Decision store (`datadoctor/review/store.py`)
+#### 8.1 Decision store (`datadoctor/review/store.py`) — [x]
 SQLite, **append-only**:
 ```sql
 CREATE TABLE review_decisions (
@@ -392,10 +394,10 @@ CREATE TABLE review_decisions (
 ```
 The latest decision per `(dataset_fingerprint, sample_id)` wins at export. History is never deleted.
 
-#### 8.2 Export (`datadoctor/review/export.py` + `datadoctor export` CLI)
+#### 8.2 Export (`datadoctor/review/export.py` + `datadoctor export` CLI) — [x]
 Writes `corrected.csv|parquet` with `sample_id, text|ref, original_label, final_label, changed, decision, decision_id, suggestion_source`, plus `audit_log.json` (all decisions, the scores file hash, the DataDoctor version and the config). Original label columns are never modified.
 
-#### 8.3 Streamlit (`app/dashboard.py` → `app/pages/`)
+#### 8.3 Streamlit (`app/dashboard.py`) — [x]
 1. **Overview:** label distribution, suspicion histogram, bucket counts, hygiene summary, and the degraded-reference-pool warning.
 2. **Review queue:** tabs auto_flag / llm_judge / human_queue / auto_clear, sorted by fused score, with a progress counter.
 3. **Sample inspector:** text, current label, suggested label + source + confidence + rationale, per-view percentiles (small bar chart), and the hygiene relationships for that sample.
@@ -404,19 +406,19 @@ Writes `corrected.csv|parquet` with `sample_id, text|ref, original_label, final_
 
 Keep the existing Real-Use vs Benchmark separation: real-use never shows `true_label` or `is_noisy`.
 
-#### 8.4 CLI completeness
+#### 8.4 CLI completeness — [x]
 - `datadoctor audit`: add `--text-col/--label-col/--split-col/--true-label-col`. Compute `v2_B` and the baselines into the parquet. Run hygiene and write `hygiene.csv` beside the scores. Print the reference-pool status.
 - `datadoctor hygiene`: support CSV input and `--output hygiene.csv` via `HygieneReport.to_dataframe()`.
 
-**Accept:** a scripted Streamlit-free test simulates decisions through the store and checks export correctness (latest decision wins, originals untouched, audit log complete).
+**Accept:** [x] a scripted Streamlit-free test simulates decisions through the store and checks export correctness (latest decision wins, originals untouched, audit log complete).
 
 ---
 
 ### WP9 — Scalability and polish (P3)
-- [ ] **Vectorised k-NN:** replace the per-row Python loop in `build_knn_index` and the scanner with chunked `torch.topk` (on GPU when available), with the same-hash mask applied as `-inf` before top-k. Keep results identical to the current implementation on tie-free fixtures (test). Optional `faiss` backend behind an extra.
-- [ ] **Cache versioning:** cache key = sha1 of (content hashes, backbone id, model revision, extractor version string, max_length, fit mask spec). Write a JSON sidecar next to each `.npy`. A mismatch means re-extract, never a silent reuse.
-- [ ] **Structured logging:** `logging` with a JSON formatter option. Stage timings go to the manifest. Add a `--profile` flag that dumps cProfile for one cell.
-- [ ] **Docs:** README sections for the new runners, outputs, D1–D10 decisions, limitations (including the D4 and D9 extensions and why 10 seeds are used), and an installation smoke check script `scripts/check_install.py`. Fix the duplicated "## 8." heading.
+- [x] **Vectorised k-NN:** `build_knn_index` and scanner candidates use chunked `torch.topk` with pre-selection same-hash masking; no Faiss backend is included.
+- [x] **Cache versioning:** content/backbone/extractor/max-length/fit-mask metadata sidecars reject stale caches; a configured Hugging Face revision is loaded and recorded (`main` by default, immutable commit recommended for reported runs).
+- [x] **Structured logging:** JSON log option, per-cell stage timings, and `--profile` cProfile output for one cell.
+- [x] **Docs:** runner/output guidance, D1–D10 decisions, limitations, install smoke check, and corrected headings.
 
 ---
 

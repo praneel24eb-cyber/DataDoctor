@@ -2,7 +2,6 @@
 
 [![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-passing-brightgreen.svg)]()
 [![Code Style](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 
 > **Course Project:** AI / Machine Learning  
@@ -176,21 +175,41 @@ datadoctor hygiene ag_news --subsample 1000
 
 ## 7. Reproducible Benchmark Reports
 
-Run the fast, no-download Phase 5 gate and render its figures:
+Run the offline benchmark path, aggregate its results, and render the smoke figure set:
 
 ```bash
-python benchmarks/run_grid.py --smoke-test --output-dir reports/smoke
-python benchmarks/run_budget_curve.py --smoke-test --output reports/smoke/budget_curves.csv
-python benchmarks/make_figures.py --results reports/smoke/grid_results.csv --budget-curves reports/smoke/budget_curves.csv --output-dir reports/smoke/figures
+python benchmarks/run_grid.py --config configs/grid_smoke.yaml --provider synthetic --output-dir reports/smoke
+python benchmarks/aggregate.py --input-dir reports/smoke
+python benchmarks/make_figures.py --input-dir reports/smoke --output-dir reports/smoke/figures
+python -m pytest -q
 ```
 
-For a resumable real benchmark (downloads datasets/backbones and can take hours), explicitly opt in and stage the workload:
+For resumable real benchmarks (which download datasets/models and can take hours):
 
 ```bash
 python benchmarks/run_grid.py --full --datasets ag_news --max-cells 1 --output-dir reports/ag_news_stage
 ```
 
-Embedding caches are shared across noise seeds; rerunning a completed output directory skips recorded cells. Keep smoke and full results in separate output directories.
+Omit `--max-cells` to run all configured cells. Run the LLM evaluation with `--provider mock` first; live calls require `--confirm-live`. Completed cells are marked with `DONE` and skipped on resume. Keep smoke and full outputs separate.
+
+`benchmarks/aggregate.py` writes seed-aware confidence intervals and pooled exact sign-flip comparisons to `stats/`. `benchmarks/make_figures.py --input-dir` writes PNG and PDF report figures. The headline comparison is `stats/paired_vs_datadoctor.csv`; interpret claims from these outputs rather than assuming a performance outcome.
+
+The full benchmark uses 10 independent seeds. D4 demotes LLM-confirmed samples by default (and includes an `ignore` ablation); D9 measures pairwise and three-view spread routing. Router settings are selected on seed 42, with reported comparisons on seeds 43–51. These are methodology choices, not performance claims.
+
+### Reproducibility decisions
+
+- **D1:** AG News uses a fixed data subsample seed (42); each experiment seed controls noise and CV folds.
+- **D2:** Results report Confident Joint `eta_hat`, true `eta`, and F1 at both rates.
+- **D3:** Ten seeds are the independent units for pooled tests; conditions are averaged within seed first.
+- **D4:** LLM-confirmed items are demoted in repair ordering by default; `ignore` is an ablation.
+- **D5:** Routing baselines use the same sample count as the disagreement route.
+- **D6:** Live LLM providers are opt-in; the default evaluation provider is the deterministic mock.
+- **D7:** Smoke and full runs share the same cell runner and differ by provider/configuration.
+- **D8:** Custom data without a clean-label column carries no `true_labels` or `is_noisy` field.
+- **D9:** Pairwise V1/V2 and three-view spread routing are both evaluated; δ is selected on seed 42.
+- **D10:** When no trusted medoids exist, the LLM uses a reference-free prompt.
+
+Research claims should be checked against `stats/paired_vs_datadoctor.csv` (fusion and baselines), `spearman.csv` plus the fusion ablation figure (view independence), `routing_results.csv` (equal-size selection and bucket rates), the LLM evaluation tables (LLM vs ensemble and harm), and the AUROC/AUPRC figures (noise robustness). Those outputs determine whether each claim is supported; the README does not prestate experimental outcomes.
 
 ---
 
@@ -246,7 +265,7 @@ print(df[["sample_id", "given_label", "fused_rank", "u_rrf", "route_bucket"]].he
 
 ---
 
-## 8. Repository Structure
+## 9. Repository Structure
 
 ```text
 DataDoctor/
@@ -302,7 +321,7 @@ DataDoctor/
 
 ---
 
-## 9. Verification & Test Suite
+## 10. Verification & Test Suite
 
 The test suite validates all architectural invariants, noise injection dynamics, OOF convergence, and runtime bounds. By default, `pytest` skips network and slow tests (`-m 'not network and not slow'`):
 
@@ -317,35 +336,9 @@ python -m pytest -m network -v
 python -m pytest -m "" -v
 ```
 
-```text
-============================= test session starts =============================
-platform win32 -- Python 3.11.9, pytest-8.3.5
-collected tests
-
-tests/test_detectors_and_fusion.py::test_cleanlab_vs_loss_self_conf_distinct PASSED
-tests/test_detectors_and_fusion.py::test_v2_knn_excludes_exact_duplicates_via_sha1 PASSED
-tests/test_detectors_and_fusion.py::test_fast_oof_probe_convergence_and_shapes PASSED
-tests/test_evaluation.py::test_rrf_fusion_and_ablations PASSED
-tests/test_evaluation.py::test_budget_curve_train_isolation_and_modes PASSED
-tests/test_evaluation.py::test_metrics_and_bootstrap PASSED
-tests/test_hygiene.py::test_hygiene_scanner_passes PASSED
-tests/test_noise.py::test_inject_idn_nan_safety PASSED
-tests/test_noise.py::test_inject_asymmetric_cifar10_and_ag_news PASSED
-tests/test_noise.py::test_inject_symmetric_exact_counts PASSED
-tests/test_phase1_loaders_and_cache.py::test_float16_cast_and_unit_norm_invariant PASSED
-tests/test_phase1_loaders_and_cache.py::test_verify_cifar10n_rates_pass PASSED
-tests/test_phase1_loaders_and_cache.py::test_ag_news_loader_shape_and_stratification PASSED
-tests/test_phase2_detectors_and_noise.py (32 assertions on IDN, flip counts, 50k runtime) PASSED
-tests/test_router_and_judge.py::test_route_bucket_disjointness_and_budget_cap PASSED
-tests/test_router_and_judge.py::test_prompt_template_and_sqlite_cache_hit PASSED
-tests/test_router_and_judge.py::test_modality_guard_raises_on_vision PASSED
-...
-============================= all tests passed =============================
-```
-
 ---
 
-## 10. Citation & Academic References
+## 11. Citation & Academic References
 
 ```bibtex
 @misc{datadoctor2026,

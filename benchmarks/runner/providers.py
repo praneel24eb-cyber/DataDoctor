@@ -86,6 +86,12 @@ class SyntheticProvider:
             embeddings={"A": emb_a, "B": emb_b, "C": emb_c},
             meta={"data_seed": data_seed},
         )
+        # Test-only perturbation used by the isolation regression test. Features,
+        # training labels and all detector inputs remain byte-identical.
+        if self.dataset_cfg.get("test_label_mutation") and artifact.n_test:
+            test = artifact.test_mask
+            artifact.true_labels[test] = (artifact.true_labels[test] + 1) % n_classes
+            artifact.given_labels[test] = artifact.true_labels[test]
         artifact.validate("loaded")
         return artifact
 
@@ -145,12 +151,14 @@ class AGNewsProvider:
                         backbone,
                         cache_path=_content_cache_path(base, backbone, cache_dir, fit_scope="fit=train"),
                         fit_mask=base.train_mask,
+                        model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")),
                     )
                 else:
                     base.embeddings[backbone] = extract_text_embeddings(
                         base.raw_references,
                         backbone,
                         cache_path=_content_cache_path(base, backbone, cache_dir),
+                        model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")),
                     )
             embeddings[role] = base.embeddings[backbone]
 
@@ -199,14 +207,10 @@ class _CIFARBaseMixin:
             backbone = str(self.dataset_cfg[f"backbone_{role}"])
             if backbone not in self._emb_cache:
                 cpath = _content_cache_path(art, backbone, cache_dir)
-                if cpath.exists():
-                    from datadoctor.extractors.cache import load_cached_embeddings
-
-                    self._emb_cache[backbone] = load_cached_embeddings(cpath)
-                else:
-                    if images is None:
-                        images = self._get_images()
-                    self._emb_cache[backbone] = extract_vision_embeddings(images, backbone, cache_path=cpath)
+                if images is None:
+                    images = self._get_images()
+                self._emb_cache[backbone] = extract_vision_embeddings(images, backbone, cache_path=cpath,
+                    model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")))
             art.embeddings[role] = self._emb_cache[backbone]
 
 
@@ -256,14 +260,10 @@ class CIFAR10Provider(_CIFARBaseMixin):
             backbone = str(self.dataset_cfg[f"backbone_{role}"])
             if backbone not in self._emb_cache:
                 cpath = _content_cache_path(tmp_for_cache, backbone, cache_dir)
-                if cpath.exists():
-                    from datadoctor.extractors.cache import load_cached_embeddings
-
-                    self._emb_cache[backbone] = load_cached_embeddings(cpath)
-                else:
-                    if images is None:
-                        images = self._get_images()
-                    self._emb_cache[backbone] = extract_vision_embeddings(images, backbone, cache_path=cpath)
+                if images is None:
+                    images = self._get_images()
+                self._emb_cache[backbone] = extract_vision_embeddings(images, backbone, cache_path=cpath,
+                    model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")))
             art.embeddings[role] = self._emb_cache[backbone]
         art.validate("loaded")
         return art
@@ -294,14 +294,10 @@ class CIFAR10NProvider(_CIFARBaseMixin):
             backbone = str(self.dataset_cfg[f"backbone_{role}"])
             if backbone not in self._emb_cache:
                 cpath = _content_cache_path(tmp_for_cache, backbone, cache_dir)
-                if cpath.exists():
-                    from datadoctor.extractors.cache import load_cached_embeddings
-
-                    self._emb_cache[backbone] = load_cached_embeddings(cpath)
-                else:
-                    if images is None:
-                        images = self._get_images()
-                    self._emb_cache[backbone] = extract_vision_embeddings(images, backbone, cache_path=cpath)
+                if images is None:
+                    images = self._get_images()
+                self._emb_cache[backbone] = extract_vision_embeddings(images, backbone, cache_path=cpath,
+                    model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")))
             art.embeddings[role] = self._emb_cache[backbone]
         art.validate("loaded")
         return art

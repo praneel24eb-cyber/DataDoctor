@@ -1,4 +1,5 @@
 from pathlib import Path
+import hashlib
 from typing import List, Optional, Union
 import numpy as np
 import torch
@@ -40,6 +41,7 @@ def extract_text_embeddings(
     batch_size: int = 256,
     device: Optional[str] = None,
     fit_mask: Optional[np.ndarray] = None,
+    model_revision: str = "main",
 ) -> np.ndarray:
     """Extracts L2-normalized dense text embeddings with disk cache support.
     
@@ -49,12 +51,25 @@ def extract_text_embeddings(
     - tfidf_svd384: TF-IDF + TruncatedSVD (Backbone C, fit on train split when fit_mask is set)
     """
     resolved_cache: Optional[Path] = None
+    cache_metadata = {
+        "format_version": 2,
+        "content_sha1": hashlib.sha1("\n".join(map(str, texts)).encode("utf-8")).hexdigest(),
+        "backbone_id": backbone_id,
+        "model_id": TEXT_BACKBONES.get(backbone_id, {}).get("model_name", backbone_id),
+        "model_revision": model_revision,
+        "extractor_version": "2",
+        "max_length": 256 if backbone_id != "tfidf_svd384" else None,
+        "fit_mask_sha1": hashlib.sha1(np.asarray(fit_mask, dtype=bool).tobytes()).hexdigest() if fit_mask is not None else "all",
+    }
     if cache_path is not None:
         resolved_cache = Path(cache_path)
         if backbone_id == "tfidf_svd384" and fit_mask is not None and "fit=" not in resolved_cache.stem:
             resolved_cache = resolved_cache.with_name(f"{resolved_cache.stem}_fit=train{resolved_cache.suffix}")
         if resolved_cache.exists():
-            return load_cached_embeddings(resolved_cache)
+            try:
+                return load_cached_embeddings(resolved_cache, expected_metadata=cache_metadata)
+            except ValueError:
+                pass  # A stale or legacy cache is never reused silently.
 
     if backbone_id == "tfidf_svd384":
         vectorizer = TfidfVectorizer(max_features=20000, stop_words="english")
@@ -81,7 +96,7 @@ def extract_text_embeddings(
         norms = np.linalg.norm(emb, axis=1, keepdims=True)
         emb = emb / np.maximum(norms, 1e-12)
         if resolved_cache is not None:
-            save_cached_embeddings(resolved_cache, emb)
+            save_cached_embeddings(resolved_cache, emb, metadata=cache_metadata)
         return emb
 
     if backbone_id not in TEXT_BACKBONES:
@@ -91,8 +106,8 @@ def extract_text_embeddings(
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModel.from_pretrained(model_name).to(device)
+    tokenizer = AutoTokenizer.from_pretrained(model_name, revision=model_revision)
+    model = AutoModel.from_pretrained(model_name, revision=model_revision).to(device)
     model.eval()
 
     all_embs = []
@@ -113,6 +128,6 @@ def extract_text_embeddings(
 
     emb = np.concatenate(all_embs, axis=0)
     if resolved_cache is not None:
-        save_cached_embeddings(resolved_cache, emb)
+        save_cached_embeddings(resolved_cache, emb, metadata=cache_metadata)
     return emb
 

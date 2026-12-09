@@ -1,7 +1,9 @@
 from collections import defaultdict
 from dataclasses import dataclass
+import os
 from typing import List, Tuple, Dict, Any, Set, Optional
 import numpy as np
+import torch
 import pandas as pd
 
 from datadoctor.schema import DatasetArtifact, HygieneReport
@@ -35,43 +37,36 @@ def _mutual_knn_candidates(
     norms = np.linalg.norm(emb, axis=1, keepdims=True)
     emb = emb / np.maximum(norms, 1e-12)
 
-    hash_to_indices: Optional[Dict[str, List[int]]] = None
     hashes_str: Optional[List[str]] = None
     if sha1_hashes is not None:
-        hash_to_indices = defaultdict(list)
         hashes_str = [str(h) for h in sha1_hashes]
-        for idx, h in enumerate(hashes_str):
-            hash_to_indices[h].append(idx)
 
     neighbor_maps: List[Dict[int, float]] = [{} for _ in range(n_total)]
 
+    device = torch.device(os.getenv("DATA_DOCTOR_KNN_DEVICE", "cuda" if torch.cuda.is_available() else "cpu"))
+    emb_tensor = torch.as_tensor(emb, dtype=torch.float32, device=device)
+    hashes_array = np.asarray(hashes_str) if hashes_str is not None else None
     for start in range(0, n_total, batch_size):
         end = min(start + batch_size, n_total)
-        chunk = emb[start:end]
-        sims_chunk = np.dot(chunk, emb.T)
+        with torch.no_grad():
+            sims_chunk = emb_tensor[start:end] @ emb_tensor.T
+            sims_chunk[torch.arange(end - start, device=device), torch.arange(start, end, device=device)] = -torch.inf
+            if hashes_array is not None:
+                for local_idx, global_idx in enumerate(range(start, end)):
+                    dup_indices = np.flatnonzero(hashes_array == hashes_array[global_idx])
+                    sims_chunk[local_idx, torch.as_tensor(dup_indices, device=device)] = -torch.inf
+            top_vals, top_indices = torch.topk(sims_chunk, k=k_eff, dim=1, largest=True, sorted=True)
+            top_vals, top_indices = top_vals.cpu().numpy(), top_indices.cpu().numpy()
 
         for l_idx in range(end - start):
             g_idx = start + l_idx
-            sims_i = sims_chunk[l_idx].copy()
+            cand, sims_i = top_indices[l_idx], top_vals[l_idx]
+            valid = np.isfinite(sims_i) & (cand != g_idx)
+            cand, sims_i = cand[valid], sims_i[valid]
+            order = np.argsort(-sims_i, kind="mergesort")
+            cand, sims_i = cand[order], sims_i[order]
 
-            # Mask self and all exact SHA-1 duplicates BEFORE top-k selection.
-            if hash_to_indices is not None and hashes_str is not None:
-                sims_i[hash_to_indices[hashes_str[g_idx]]] = -np.inf
-            sims_i[g_idx] = -np.inf
-
-            finite_count = int(np.sum(np.isfinite(sims_i)))
-            take = min(k_eff, finite_count)
-            if take == 0:
-                continue
-
-            if take < n_total:
-                cand = np.argpartition(-sims_i, take - 1)[:take]
-            else:
-                cand = np.arange(n_total)
-            cand = cand[np.isfinite(sims_i[cand])]
-            cand = cand[np.argsort(-sims_i[cand], kind="mergesort")[:take]]
-
-            neighbor_maps[g_idx] = {int(j): float(sims_i[j]) for j in cand}
+            neighbor_maps[g_idx] = {int(j): float(sim) for j, sim in zip(cand, sims_i)}
 
     candidates: Dict[Tuple[int, int], float] = {}
     for i in range(n_total):

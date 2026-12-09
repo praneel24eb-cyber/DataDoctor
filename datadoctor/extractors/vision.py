@@ -1,4 +1,5 @@
 from pathlib import Path
+import hashlib
 from typing import Optional, Union
 import numpy as np
 import torch
@@ -30,6 +31,7 @@ def extract_vision_embeddings(
     cache_path: Optional[Union[str, Path]] = None,
     batch_size: int = 128,
     device: Optional[str] = None,
+    model_revision: str = "main",
 ) -> np.ndarray:
     """Extracts L2-normalized dense vision embeddings with disk cache support.
     
@@ -38,8 +40,19 @@ def extract_vision_embeddings(
         backbone_id: 'dinov2_vits14', 'clip_vitb32', or 'resnet50_tv'.
         cache_path: Optional path to save/load .npy float16 cache.
     """
+    cache_metadata = {
+        "format_version": 2,
+        "content_sha1": hashlib.sha1(np.ascontiguousarray(images_uint8).tobytes()).hexdigest(),
+        "backbone_id": backbone_id,
+        "model_id": VISION_BACKBONES.get(backbone_id, {}).get("model_name", "torchvision:resnet50:DEFAULT"),
+        "extractor_version": "2",
+        "model_revision": model_revision,
+    }
     if cache_path is not None and Path(cache_path).exists():
-        return load_cached_embeddings(cache_path)
+        try:
+            return load_cached_embeddings(cache_path, expected_metadata=cache_metadata)
+        except ValueError:
+            pass  # Legacy or mismatched cache: re-extract.
 
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -65,15 +78,15 @@ def extract_vision_embeddings(
 
         emb = np.concatenate(all_embs, axis=0)
         if cache_path is not None:
-            save_cached_embeddings(cache_path, emb)
+            save_cached_embeddings(cache_path, emb, metadata=cache_metadata)
         return emb
 
     if backbone_id not in VISION_BACKBONES:
         raise ValueError(f"Unknown vision backbone_id: {backbone_id}. Choose from {list(VISION_BACKBONES.keys())}")
 
     model_name = VISION_BACKBONES[backbone_id]["model_name"]
-    processor = AutoImageProcessor.from_pretrained(model_name)
-    model = AutoModel.from_pretrained(model_name).to(device)
+    processor = AutoImageProcessor.from_pretrained(model_name, revision=model_revision)
+    model = AutoModel.from_pretrained(model_name, revision=model_revision).to(device)
     model.eval()
 
     all_embs = []
@@ -93,6 +106,6 @@ def extract_vision_embeddings(
 
     emb = np.concatenate(all_embs, axis=0)
     if cache_path is not None:
-        save_cached_embeddings(cache_path, emb)
+        save_cached_embeddings(cache_path, emb, metadata=cache_metadata)
     return emb
 
