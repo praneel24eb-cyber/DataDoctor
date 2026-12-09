@@ -2,9 +2,6 @@ import os
 from pathlib import Path
 from typing import Dict, Optional, Tuple, Union, Any
 import numpy as np
-import torch
-import torchvision
-from torchvision.datasets import CIFAR10
 
 from datadoctor.schema import DatasetArtifact
 from datadoctor.extractors.cache import compute_sha1_hash
@@ -86,6 +83,18 @@ def load_cifar10(
                        attempts to find or download to {root}/CIFAR-10_human.pt.
         download: Whether to download CIFAR10 if not present.
     """
+    # Keep the rate verifier usable in lightweight/text-only installations.
+    # torchvision and torch are required only when a caller actually loads
+    # CIFAR-10, not when this module is imported.
+    try:
+        import torch
+        from torchvision.datasets import CIFAR10
+    except ImportError as exc:  # pragma: no cover - depends on local extras
+        raise ImportError(
+            "Loading CIFAR-10 requires the optional vision dependencies "
+            "(torch and torchvision). Install DataDoctor's vision stack first."
+        ) from exc
+
     root = Path(root)
     train_set = CIFAR10(root=str(root), train=True, download=download)
     test_set = CIFAR10(root=str(root), train=False, download=download)

@@ -21,9 +21,20 @@ def load_ag_news(
     - 7,600 test samples (untouched)
     - C = 4 classes: World, Sports, Business, Sci/Tech
     """
-    from datasets import load_dataset
+    from datasets import DownloadConfig, load_dataset
 
-    ds = load_dataset("fancyzhx/ag_news", cache_dir=str(cache_dir) if cache_dir else None)
+    # Prefer an existing local copy.  Besides avoiding needless Hub requests,
+    # this makes repeated benchmark runs reproducible in restricted/offline
+    # environments.  On a first run we retain the standard download behavior.
+    cache_path = str(cache_dir) if cache_dir else None
+    try:
+        ds = load_dataset(
+            "fancyzhx/ag_news",
+            cache_dir=cache_path,
+            download_config=DownloadConfig(cache_dir=cache_path, local_files_only=True),
+        )
+    except (FileNotFoundError, ConnectionError, OSError):
+        ds = load_dataset("fancyzhx/ag_news", cache_dir=cache_path)
     train_split = ds["train"]
     test_split = ds["test"]
 

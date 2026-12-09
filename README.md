@@ -2,7 +2,7 @@
 
 [![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-56%20passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-passing-brightgreen.svg)]()
 [![Code Style](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 
 > **Course Project:** AI / Machine Learning  
@@ -106,7 +106,7 @@ Operates over the entire dataset ($N_{\text{train}} + N_{\text{test}}$):
 
 ## 4. Invariants & Defensive Engineering
 
-1. **Strict Phase Gating:** Verified via 56 passing unit and integration tests across 5 gates.
+1. **Strict Phase Gating:** Verified by the repository's unit and integration test suite across the implementation gates.
 2. **Float16 Norm Drift Invariant:** Cached `.npy` representations are stored as `np.float16` to conserve disk space, but **immediately cast to `np.float32` and re-normalized** to unit $L_2$ norm upon loading:
    $$\mathbf{z}_i \leftarrow \frac{\mathbf{z}_i}{\max(\|\mathbf{z}_i\|_2, 10^{-12})}$$
    This ensures dot products between identical representations evaluate to $\ge 1.0 - 10^{-6}$.
@@ -134,8 +134,8 @@ pip install -e .
 # Optional: install cleanlab baseline (AGPL-3.0)
 pip install -e ".[baselines]"
 
-# Optional: install Streamlit interactive dashboard
-pip install -e ".[dashboard]"
+# Optional: install Streamlit interactive dashboard and report figures
+pip install -e ".[ui,reports]"
 ```
 
 ### Environment Variables for LLM Judge (Optional)
@@ -174,7 +174,27 @@ datadoctor hygiene ag_news --subsample 1000
 
 ---
 
-## 7. Python API Example
+## 7. Reproducible Benchmark Reports
+
+Run the fast, no-download Phase 5 gate and render its figures:
+
+```bash
+python benchmarks/run_grid.py --smoke-test --output-dir reports/smoke
+python benchmarks/run_budget_curve.py --smoke-test --output reports/smoke/budget_curves.csv
+python benchmarks/make_figures.py --results reports/smoke/grid_results.csv --budget-curves reports/smoke/budget_curves.csv --output-dir reports/smoke/figures
+```
+
+For a resumable real benchmark (downloads datasets/backbones and can take hours), explicitly opt in and stage the workload:
+
+```bash
+python benchmarks/run_grid.py --full --datasets ag_news --max-cells 1 --output-dir reports/ag_news_stage
+```
+
+Embedding caches are shared across noise seeds; rerunning a completed output directory skips recorded cells. Keep smoke and full results in separate output directories.
+
+---
+
+## 8. Python API Example
 
 ```python
 from datadoctor.io.loaders import load_ag_news
@@ -269,7 +289,7 @@ DataDoctor/
 │       ├── metrics.py             # AUROC, AUPRC, P@K, Spearman rank correlations
 │       ├── budget_curve.py        # Review-budget recovery curve R(b)
 │       └── bootstrap.py           # 95% Bootstrap CIs & Wilcoxon signed-rank tests
-└── tests/                         # Full Pytest test suite (56 tests passing)
+└── tests/                         # Full Pytest gate and regression suite
     ├── test_schema_and_cache.py
     ├── test_noise.py
     ├── test_detectors_and_fusion.py
@@ -293,7 +313,7 @@ python -m pytest tests/ -v
 ```text
 ============================= test session starts =============================
 platform win32 -- Python 3.11.9, pytest-8.3.5
-collected 56 items
+collected tests
 
 tests/test_detectors_and_fusion.py::test_cleanlab_vs_loss_self_conf_distinct PASSED
 tests/test_detectors_and_fusion.py::test_v2_knn_excludes_exact_duplicates_via_sha1 PASSED
@@ -313,7 +333,7 @@ tests/test_router_and_judge.py::test_route_bucket_disjointness_and_budget_cap PA
 tests/test_router_and_judge.py::test_prompt_template_and_sqlite_cache_hit PASSED
 tests/test_router_and_judge.py::test_modality_guard_raises_on_vision PASSED
 ...
-============================= 56 passed in 29.52s =============================
+============================= all tests passed =============================
 ```
 
 ---

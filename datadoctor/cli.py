@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 import typer
 from rich.console import Console
 from rich.table import Table
@@ -20,9 +20,15 @@ def audit(
     dataset: str = typer.Argument("ag_news", help="Dataset name ('ag_news', 'cifar10') or path to CSV"),
     subsample: Optional[int] = typer.Option(500, help="Subsample train size for fast audit"),
     output: str = typer.Option("scores.parquet", help="Path to export scores dataframe"),
+    mode: Literal["benchmark", "real-use"] = typer.Option(
+        "real-use", help="benchmark exposes latent labels for evaluation; real-use never exports them."
+    ),
+    run_judge: bool = typer.Option(False, help="Run capped text LLM review after routing."),
+    llm_provider: Literal["mock", "groq", "gemini"] = typer.Option("mock", help="LLM provider."),
+    prompt_mode: Literal["blind", "anchored"] = typer.Option("blind", help="Blind is the benchmark default."),
 ):
-    """Runs end-to-end multi-view audit and outputs ranked suspicion scores."""
-    console.print(f"[bold blue]Starting audit for {dataset}...[/bold blue]")
+    """Run a text audit with explicit benchmark/real-use data-leakage guardrails."""
+    console.print(f"[bold blue]Starting {mode} audit for {dataset}...[/bold blue]")
     from datadoctor.io.loaders import load_ag_news, load_from_csv
     from datadoctor.extractors.text import extract_text_embeddings
     from datadoctor.detectors.oof_probe import compute_oof_probabilities
@@ -31,6 +37,7 @@ def audit(
     from datadoctor.detectors.v3_cross_probe import compute_v3_scores
     from datadoctor.fusion.rank_fusion import compute_rank_fusion
     from datadoctor.router.rules import assign_route_buckets
+    from datadoctor.router.llm_judge import run_llm_judge
     from datadoctor.hygiene.scanner import scan_dataset_hygiene
 
     if dataset == "ag_news":
@@ -64,9 +71,20 @@ def audit(
     # Fusion & Routing
     compute_rank_fusion(artifact)
     assign_route_buckets(artifact)
+    if run_judge:
+        if artifact.modality != "text":
+            raise typer.BadParameter("The Phase 4 LLM judge is restricted to text datasets (AG News).")
+        run_llm_judge(artifact, provider=llm_provider, prompt_mode=prompt_mode)
+        console.print(f"LLM calls: {int((artifact.route_bucket == 'llm_judge').sum())} (hard capped at 2% by default)")
 
     # Export
     df = artifact.to_scores_dataframe()
+    if mode == "real-use":
+        # Latent clean labels and synthetic-noise indicators are benchmark-only;
+        # retaining them in a real audit export would encourage label leakage.
+        df = df.drop(columns=["true_label", "is_noisy"], errors="ignore")
+    else:
+        console.print("[yellow]Benchmark Mode: latent labels are exported only for offline evaluation.[/yellow]")
     df.to_parquet(output)
     console.print(f"[bold green]Saved {len(df)} ranked sample scores to {output}[/bold green]")
 
