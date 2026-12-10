@@ -3321,6 +3321,11 @@
             ],
             "title": "Oracle Metrics"
           },
+          "prebuilt": {
+            "default": false,
+            "title": "Prebuilt",
+            "type": "boolean"
+          },
           "rare_classes": {
             "additionalProperties": {
               "type": "integer"

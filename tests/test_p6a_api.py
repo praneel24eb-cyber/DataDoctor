@@ -236,8 +236,12 @@ def test_llm_providers_without_keys(client):
     assert not items["groq"]["available"]
 
 
-def test_live_llm_endpoint_refuses_without_key_and_confirmation(client):
+def test_live_llm_endpoint_refuses_without_key_and_confirmation(client, built):
+    # A prebuilt demo has no input file: a coded 409 (details in tests/test_intake_bugs.py).
     r = client.post(f"/api/{DEMO}/llm/live", json={"provider": "groq", "confirm_live": True})
+    assert r.status_code == 409 and r.json()["code"] == "live_llm_unavailable_for_prebuilt_run"
+    # An uploaded run without a key is a plain 422.
+    r = client.post(f"/api/{built['real_ds']}/llm/live", json={"provider": "groq", "confirm_live": True})
     assert r.status_code == 422
     assert client.get("/api/audits").json()["total"] == 0
 

@@ -1,2 +1,6 @@
 # Test input fixtures must stay byte-identical (no line-ending conversion).
 tests/fixtures/inputs/** -text
+# Generated files are compared byte-for-byte in CI (check:types, dump_openapi --check): keep LF on every OS.
+frontend/openapi.json text eol=lf
+frontend/src/api/types.ts text eol=lf
+tests/fixtures/intake/** -text

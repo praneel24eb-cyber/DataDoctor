@@ -270,6 +270,9 @@ def test_every_page_endpoint_works_with_the_network_blocked(mock_build, tmp_path
             if "{" in url or url.endswith("/events"):  # event streams stay open
                 continue
             response = client.get(url)
+            if url.endswith("/llm/plan") and response.status_code == 409:  # prebuilt demo: no live judge, by design
+                assert response.json()["code"] == "live_llm_unavailable_for_prebuilt_run"
+                continue
             assert response.status_code == 200, f"{url}: {response.status_code} {response.text[:200]}"
             checked += 1
         assert checked >= 15, checked

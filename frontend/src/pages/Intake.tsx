@@ -153,7 +153,10 @@ export default function Intake() {
   const sug = (up?.suggestion ?? {}) as Record<string, any>
   const liveProvider = settings.llm_provider === 'groq' || settings.llm_provider === 'gemini'
   const providerStatus = providers.data?.items.find((p) => p.provider === settings.llm_provider)
-  const llmBlocked = liveProvider && (!providerStatus?.available || !confirmLive)
+  // The confirmation is only shown (and only needed) when the file is auditable and the call cap is a real number above zero.
+  const liveCalls = v?.llm?.max_calls
+  const hasLiveCalls = !!v?.can_audit && typeof liveCalls === 'number' && Number.isFinite(liveCalls) && liveCalls > 0
+  const llmBlocked = liveProvider && (!providerStatus?.available || (hasLiveCalls && !confirmLive))
   const canRun = !!v?.can_audit && !llmBlocked && !start.isPending
 
   function run(hygieneOnly: boolean) {
@@ -279,12 +282,20 @@ export default function Intake() {
               <p className="mt-3 text-[13px] text-muted">The LLM judge only sees the few rows where the detection views disagree, up to {Math.round((settings.budget_cap_fraction ?? 0.02) * 100)}% of rows.</p>
               {liveProvider ? (
                 <div className="mt-3 rounded-button border border-[#EBD3AE] bg-[#FBF3E6] p-3 text-sm" data-testid="live-confirm">
-                  {providerStatus && !providerStatus.available ? <p className="text-human-text">{providerStatus.reason}</p> : (
+                  {providerStatus && !providerStatus.available ? (
+                    <p className="text-human-text">{providerStatus.reason}</p>
+                  ) : !v ? (
+                    <p>Live calls are only offered once the file has been checked below.</p>
+                  ) : !v.can_audit ? (
+                    <p>This file cannot be audited for label errors, so no live calls would be made. See the explanation in step 4.</p>
+                  ) : !hasLiveCalls ? (
+                    <p>With these settings no rows would be sent to {settings.llm_provider}, so there is nothing to confirm.</p>
+                  ) : (
                     <>
-                      <p>{v?.llm?.message ?? 'A live provider receives the text of the rows it judges.'}</p>
+                      <p>{v.llm?.message ?? 'A live provider receives the text of the rows it judges.'}</p>
                       <label className="mt-2 flex items-start gap-2">
                         <input type="checkbox" className="mt-1 accent-[#0B2A5B]" checked={confirmLive} onChange={(e) => setConfirmLive(e.target.checked)} />
-                        <span>I confirm: make up to {fmtInt(v?.llm?.max_calls)} live calls to {settings.llm_provider}. They cost real money.</span>
+                        <span>I confirm: make up to {fmtInt(liveCalls)} live calls to {settings.llm_provider}. They cost real money.</span>
                       </label>
                     </>
                   )}

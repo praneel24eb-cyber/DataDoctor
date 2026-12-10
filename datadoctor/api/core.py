@@ -20,6 +20,14 @@ from fastapi import HTTPException, Request
 
 from datadoctor import service
 
+
+class CodedHTTPException(HTTPException):
+    """An HTTP error with a stable machine-readable ``code`` next to the friendly message."""
+
+    def __init__(self, status_code: int, detail: str, code: str) -> None:
+        super().__init__(status_code, detail)
+        self.code = code
+
 REAL_USE = "real-use"
 BENCHMARK = "benchmark"
 MODE_HEADER = "x-datadoctor-mode"

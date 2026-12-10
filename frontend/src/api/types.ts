@@ -2190,6 +2190,11 @@ export interface components {
             oracle_metrics?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Prebuilt
+             * @default false
+             */
+            prebuilt: boolean;
             /** Rare Classes */
             rare_classes: {
                 [key: string]: number;

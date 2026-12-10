@@ -16,7 +16,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import StreamingResponse
 
 from datadoctor import service
-from datadoctor.api.core import json_safe, paginate
+from datadoctor.api.core import CodedHTTPException, json_safe, paginate
 from datadoctor.api.jobs import TERMINAL
 from datadoctor.api.models import (
     AuditIn, ColumnInfo, JobOut, LivePlanOut, LiveRunIn, LLMPreRun, MappingIn, Page, Preview, SettingsIn, UploadOut,
@@ -294,6 +294,8 @@ def live_plan(ds: str, request: Request, provider: str = "groq") -> LivePlanOut:
     ctx = get_ctx(request, ds)
     try:
         plan = service.plan_live_llm(ctx.path, provider, llm_cache_path=request.app.state.llm_cache_path)
+    except service.LiveLLMUnavailableForPrebuiltRun as exc:
+        raise CodedHTTPException(409, str(exc), exc.code)
     except service.AuditError as exc:
         raise HTTPException(422, str(exc))
     return LivePlanOut(**plan.to_dict())
@@ -302,8 +304,12 @@ def live_plan(ds: str, request: Request, provider: str = "groq") -> LivePlanOut:
 @router.post("/{ds}/llm/live", response_model=JobOut)
 def live_run(ds: str, body: LiveRunIn, request: Request) -> JobOut:
     ctx = get_ctx(request, ds)
+    if service.run_is_prebuilt(ctx.run):  # before anything else: no plan, no key lookup, no LLM call
+        raise CodedHTTPException(409, service.PREBUILT_LIVE_MESSAGE, service.LiveLLMUnavailableForPrebuiltRun.code)
     try:
         plan = service.plan_live_llm(ctx.path, body.provider, llm_cache_path=request.app.state.llm_cache_path)
+    except service.LiveLLMUnavailableForPrebuiltRun as exc:
+        raise CodedHTTPException(409, str(exc), exc.code)
     except service.AuditError as exc:
         raise HTTPException(422, str(exc))
     if not plan.available:
@@ -311,7 +317,7 @@ def live_run(ds: str, body: LiveRunIn, request: Request) -> JobOut:
     if not body.confirm_live:
         raise HTTPException(422, f"{plan.message} Nothing was sent: tick the confirmation to make these calls.")
     settings = service.AuditSettings(**{**ctx.run["settings"], "llm_provider": body.provider})
-    mapping = service.ColumnMapping(**ctx.run["column_mapping"])
+    mapping = service.ColumnMapping(**ctx.run["column_mapping"])  # present: prebuilt runs were refused above
     job_id = service.compute_run_id(str(ctx.run["input"]["sha256"]), mapping, settings)
     state = request.app.state
     max_calls = plan.planned_calls if body.max_calls is None else min(body.max_calls, plan.planned_calls)

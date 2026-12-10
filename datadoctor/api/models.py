@@ -235,6 +235,8 @@ class Summary(BaseModel):
     fingerprint: Optional[str] = None
     created_at: Optional[str] = None
     dev_data: bool = False
+    # Built by scripts/build_demo.py: no input file, so no live LLM re-run (UI disables the action).
+    prebuilt: bool = False
     banner: Optional[str] = None
     n_rows: int
     n_train: int

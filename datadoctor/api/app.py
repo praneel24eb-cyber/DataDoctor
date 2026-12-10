@@ -133,7 +133,7 @@ def create_app(
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(request: Request, exc: StarletteHTTPException):
-        code = HTTP_ERROR_CODES.get(exc.status_code, "client_error" if exc.status_code < 500 else "server_error")
+        code = getattr(exc, "code", None) or HTTP_ERROR_CODES.get(exc.status_code, "client_error" if exc.status_code < 500 else "server_error")
         return JSONResponse({"detail": exc.detail if isinstance(exc.detail, str) else str(exc.detail), "code": code},
                             status_code=exc.status_code, headers=getattr(exc, "headers", None))
 

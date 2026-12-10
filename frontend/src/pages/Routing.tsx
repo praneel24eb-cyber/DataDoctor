@@ -16,11 +16,14 @@ import { BUCKETS, bucketLabel } from '../lib/colors'
 import { fmtInt, fmtPct, fmtUsd } from '../lib/format'
 import { GLOSSARY } from '../lib/glossary'
 
-function LivePanel({ ds }: { ds: string }) {
+const PREBUILT_NOTE =
+  'This is a prebuilt demo run with no uploaded file, so it cannot be re-run with a live LLM judge. Upload your own file on Data Intake to try one.'
+
+function LivePanel({ ds, prebuilt }: { ds: string; prebuilt: boolean }) {
   const providers = useProviders()
   const [provider, setProvider] = useState('')
   const [confirm, setConfirm] = useState(false)
-  const plan = useLivePlan(ds, provider || null)
+  const plan = useLivePlan(ds, prebuilt ? null : provider || null)
   const start = useStartLive(ds)
   const live = providers.data?.items.filter((p) => p.live) ?? []
   return (
@@ -32,7 +35,10 @@ function LivePanel({ ds }: { ds: string }) {
       <label className="block text-xs text-muted">
         Provider
         <select
-          className="mt-1 block rounded-button border border-line-strong bg-white px-2.5 py-1.5 text-[13px] text-ink"
+          className="mt-1 block rounded-button border border-line-strong bg-white px-2.5 py-1.5 text-[13px] text-ink disabled:cursor-not-allowed disabled:bg-subtle disabled:text-muted"
+          disabled={prebuilt}
+          title={prebuilt ? PREBUILT_NOTE : undefined}
+          aria-describedby={prebuilt ? 'live-prebuilt-note' : undefined}
           value={provider}
           onChange={(e) => {
             setProvider(e.target.value)
@@ -48,7 +54,10 @@ function LivePanel({ ds }: { ds: string }) {
           ))}
         </select>
       </label>
-      {provider ? (
+      {prebuilt ? (
+        <p id="live-prebuilt-note" className="mt-3 text-[13px] text-muted" data-testid="live-prebuilt-note">{PREBUILT_NOTE}</p>
+      ) : null}
+      {provider && !prebuilt ? (
         <div className="mt-3 text-sm" data-testid="live-plan">
           {plan.isPending ? (
             'Planning…'
@@ -98,7 +107,7 @@ function LivePanel({ ds }: { ds: string }) {
 }
 
 export default function Routing() {
-  const { ds, mode } = useDataset()
+  const { ds, mode, summary } = useDataset()
   const r = useRoutingSummary(ds)
   const scatter = useRoutingScatter(ds)
   const usage = useLlmUsage(ds)
@@ -228,7 +237,7 @@ export default function Routing() {
             }
           </QueryBoundary>
         </Card>
-        <LivePanel ds={ds} />
+        <LivePanel ds={ds} prebuilt={summary.prebuilt} />
       </div>
     </>
   )

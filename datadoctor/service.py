@@ -98,6 +98,23 @@ Mode = Literal["real-use", "benchmark"]
 AuditError = InputError
 
 
+class LiveLLMUnavailableForPrebuiltRun(AuditError):
+    """A prebuilt demo run has no input file or column mapping, so it cannot be re-run with a live LLM judge."""
+
+    code = "live_llm_unavailable_for_prebuilt_run"
+
+
+PREBUILT_LIVE_MESSAGE = (
+    "This is a prebuilt demo run: it was built from a fixed dataset and has no uploaded file to send to a live LLM judge. "
+    "To try a live judge, upload your own file on Data Intake."
+)
+
+
+def run_is_prebuilt(run: Dict[str, Any]) -> bool:
+    """True for demo runs built by scripts/build_demo.py (no column mapping, no input file to re-audit)."""
+    return bool(run.get("demo")) or not run.get("column_mapping")
+
+
 # ---------------------------------------------------------------------------
 # Settings and small helpers
 # ---------------------------------------------------------------------------
@@ -1711,6 +1728,8 @@ def plan_live_llm(run_dir: str | Path, provider: str, *, llm_cache_path: Optiona
 
     data = load_run(run_dir)
     run = data.run
+    if run_is_prebuilt(run):
+        raise LiveLLMUnavailableForPrebuiltRun(PREBUILT_LIVE_MESSAGE)
     if data.scores is None:
         raise AuditError("This is a hygiene-only run (no labels); there is nothing for the LLM judge to check.")
     if provider not in LIVE_LLM_PROVIDERS:
@@ -1790,7 +1809,7 @@ def run_live_llm(
     if inspection.sha256 != info.get("sha256"):
         raise AuditError(f"{path.name} has changed since it was audited; audit it again with the live provider.")
     settings = AuditSettings(**{**run["settings"], "llm_provider": provider})
-    mapping = ColumnMapping(**run["column_mapping"])
+    mapping = ColumnMapping(**run["column_mapping"])  # not None: prebuilt runs were refused by plan_live_llm above
     result = run_audit(
         path,
         mapping,
