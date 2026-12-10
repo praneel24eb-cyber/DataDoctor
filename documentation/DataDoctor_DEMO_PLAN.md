@@ -153,9 +153,9 @@
 **Accept:** row count is preserved (minus explicit drops); class names are correct; each policy is tested; originals are untouched; the report renders offline (test that the HTML has no external URLs); for every input format, re-loading the exported corrected file gives back the same text and final labels.
 
 ### P5 — LLM in the product (G7)
-- [ ] Every rationale stores `llm_source ∈ {live, mock, none}`. The UI and report show the mock badge when it applies.
-- [ ] In the UI, the live LLM is opt-in: a provider is available only if its API key is in the environment or `.env`. Show the planned call count after cache hits and the configured rate limit before the user confirms.
-- [ ] Respect the existing 2% cap, rate limiter, cost accounting and degraded-reference policy.
+- [x] Every rationale stores `llm_source ∈ {live, mock, none}`. The UI and report show the mock badge when it applies.
+- [x] In the UI, the live LLM is opt-in: a provider is available only if its API key is in the environment or `.env`. Show the planned call count after cache hits and the configured rate limit before the user confirms. *(Service and CLI done in P5: `llm_provider_status`, `plan_live_llm`, `run_live_llm`, `datadoctor llm-status` / `live-llm`; the UI controls arrive with P6.)*
+- [x] Respect the existing 2% cap, rate limiter, cost accounting and degraded-reference policy.
 
 **Accept:** with no key set, the live option is disabled with an explanation; mock runs always show the badge.
 

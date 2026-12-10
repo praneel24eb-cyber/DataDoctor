@@ -42,7 +42,8 @@ class ReviewStore:
 
     def add(self, *, fingerprint: str, sample_id: int, sample_sha1: str, original_label: int,
             decision: str, suggested_label: int | None = None, suggestion_source: str | None = None,
-            final_label: int | None = None, reviewer: str | None = None, note: str | None = None) -> int:
+            final_label: int | None = None, reviewer: str | None = None, note: str | None = None,
+            created_at: str | None = None) -> int:
         if decision not in {"confirm_original", "accept_suggestion", "custom_label", "dismiss", "skip"}:
             raise ValueError(f"Invalid review decision: {decision}")
         if decision == "confirm_original": final_label = int(original_label)
@@ -56,7 +57,7 @@ class ReviewStore:
             cur = db.execute("""INSERT INTO review_decisions
               (dataset_fingerprint,sample_id,sample_sha1,original_label,suggested_label,suggestion_source,decision,final_label,reviewer,note,created_at)
               VALUES (?,?,?,?,?,?,?,?,?,?,?)""", (fingerprint, int(sample_id), sample_sha1, int(original_label), suggested_label,
-               suggestion_source, decision, final_label, reviewer, note, datetime.now(timezone.utc).isoformat()))
+               suggestion_source, decision, final_label, reviewer, note, created_at or datetime.now(timezone.utc).isoformat()))
             return int(cur.lastrowid)
 
     def decisions(self, fingerprint: str | None = None, *, latest_only: bool = False) -> list[dict[str, Any]]:

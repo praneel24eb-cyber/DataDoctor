@@ -312,6 +312,55 @@ def report(run_dir: str = typer.Argument(..., help="Run directory (runs/<run_id>
         console.print(f"Saved {path}")
 
 
+@app.command("llm-status")
+def llm_status():
+    """Show which LLM judges can be used here. Live ones need an API key (environment or .env) and their SDK."""
+    from datadoctor import service
+
+    table = Table(title="LLM judge providers")
+    for col in ("Provider", "Available", "Model", "Rate limit (req/min)", "Notes"):
+        table.add_column(col)
+    for st in service.llm_provider_status():
+        table.add_row(st["provider"], "yes" if st["available"] else "no", str(st["model_id"] or "-"),
+                      str(st["max_rpm"] or "-"), st["reason"])
+    console.print(table)
+
+
+@app.command("live-llm")
+def live_llm(
+    run_dir: str = typer.Argument(..., help="An audited run directory (runs/<run_id>)."),
+    provider: str = typer.Option("groq", help="Live provider: groq or gemini."),
+    confirm_live: bool = typer.Option(False, "--confirm-live", help="Make the planned paid calls. Without it, only the plan is shown."),
+    max_calls: Optional[int] = typer.Option(None, help="Refuse to start if more calls than this would be needed."),
+    cache_dir: Optional[str] = typer.Option(None, help="Embedding cache folder."),
+    llm_cache: Optional[str] = typer.Option(None, help="LLM response cache database."),
+):
+    """Plan, then (with --confirm-live) run the live LLM judge on an audit's routed samples."""
+    from datadoctor import service
+
+    try:
+        plan = service.plan_live_llm(run_dir, provider, llm_cache_path=llm_cache)
+    except service.AuditError as exc:
+        console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1)
+    console.print(plan.message)
+    if not plan.available:
+        raise typer.Exit(code=1)
+    if not confirm_live:
+        console.print(f"Nothing was sent. Re-run with --confirm-live to make these {plan.planned_calls} call(s).")
+        return
+    try:
+        result = service.run_live_llm(run_dir, provider, confirm_live=True, max_calls=max_calls, cache_dir=cache_dir,
+                                      llm_cache_path=llm_cache,
+                                      progress_cb=lambda stage, frac, msg: console.print(f"[{frac:5.0%}] {msg}"))
+    except service.AuditError as exc:
+        console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1)
+    usage = (result.run.get("llm_judge") or {}).get("usage", {})
+    console.print(f"Live run {result.run_id}: {usage.get('calls', 0)} calls, {usage.get('cache_hits', 0)} cache hits.")
+    console.print(f"[bold green]Run directory: {result.run_dir}[/bold green]")
+
+
 if __name__ == "__main__":
     app()
 

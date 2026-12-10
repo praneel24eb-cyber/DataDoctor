@@ -51,8 +51,9 @@ _LOCAL_HOSTS = ("127.0.0.1", "::1", "localhost")
 
 @pytest.fixture(autouse=True)
 def _offline_unless_marked_network(request, monkeypatch):
-    """Tests not marked `network` run offline: Hugging Face is told so, and any
-    outside connection fails at once instead of hanging the run."""
+    """Tests not marked `network` run offline: Hugging Face is told so, any outside
+    connection fails at once instead of hanging the run, and no real API key or
+    .env file is visible."""
     if request.node.get_closest_marker("network"):
         yield
         return
@@ -60,6 +61,10 @@ def _offline_unless_marked_network(request, monkeypatch):
 
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
+    # Never see the developer's real API keys or .env: live providers start "no key" in tests.
+    monkeypatch.setenv("DATADOCTOR_DOTENV", str(request.config.rootpath / "tests" / "__no_such_dotenv__"))
+    for key in ("GROQ_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
     original = socket.socket.connect
 
     def guarded(sock, address, *args, **kwargs):

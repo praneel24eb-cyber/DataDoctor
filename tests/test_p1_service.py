@@ -197,7 +197,11 @@ def test_mock_llm_rows_are_labelled_mock(tmp_path, extractor, dirs):
     assert (service.load_run(none_run.run_dir).scores["llm_source"] == "none").all()
 
 
-def test_live_llm_needs_explicit_confirmation(tmp_path, extractor, dirs):
+def test_live_llm_needs_explicit_confirmation(tmp_path, extractor, dirs, monkeypatch):
+    # A configured provider (fake key, SDK present) still needs explicit confirmation.
+    # Without a key, P5 stops earlier with the key explanation (tests/test_p5_llm.py).
+    monkeypatch.setenv("GROQ_API_KEY", "test-key-not-a-real-secret")
+    monkeypatch.setattr(service, "_sdk_installed", lambda module: True)
     csv = _write_csv(tmp_path / "data.csv")
     with pytest.raises(AuditError, match="confirm"):
         service.run_audit(csv, ColumnMapping(), AuditSettings(llm_provider="groq"), **dirs)

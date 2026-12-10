@@ -7,7 +7,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Literal, Optional, Protocol, Tuple
+from typing import Any, Callable, Dict, List, Literal, Optional, Protocol, Tuple
 import warnings
 
 import numpy as np
@@ -258,6 +258,174 @@ def _live_completion(provider: str, model_id: str, prompt: str, temperature: flo
     raise ValueError(f"Unknown LLM provider {provider!r}.")
 
 
+def prompt_template(prompt_mode: str, reference_pool_degraded: bool) -> str:
+    """The built-in prompt template for a prompt mode, with or without reference examples."""
+    if reference_pool_degraded:
+        return BLIND_NOREF_PROMPT_TEMPLATE if prompt_mode == "blind" else ANCHORED_NOREF_PROMPT_TEMPLATE
+    return BLIND_PROMPT_TEMPLATE if prompt_mode == "blind" else ANCHORED_PROMPT_TEMPLATE
+
+
+def prompt_hash_for(prompt_mode: str, reference_pool_degraded: bool, temperature: float) -> str:
+    """Cache-key prompt hash ``run_llm_judge`` uses for the built-in templates."""
+    return compute_prompt_hash(prompt_template(prompt_mode, reference_pool_degraded), temperature=temperature, parser_version=PARSER_VERSION)
+
+
+@dataclass
+class _JudgeSetup:
+    provider_cfg: Dict[str, Any]
+    model_id: str
+    temperature: float
+    texts: List[str]
+    labels: np.ndarray
+    hashes: np.ndarray
+    ref_pool_status: Dict[str, Any]
+    reference_pool_degraded: bool
+    effective_prompt_mode: str
+    template: str
+    prompt_hash: str
+    limit_refs: bool
+    references_for: Callable[[int], Tuple[str, str]]
+
+
+def _judge_setup(
+    artifact: DatasetArtifact,
+    provider: str,
+    *,
+    model_id: Optional[str],
+    prompt_mode: str,
+    llm_config: Optional[Dict[str, Any]],
+    prompt_template_override: Optional[str],
+    max_reference_classes: Optional[int],
+    quiet: bool = False,
+) -> _JudgeSetup:
+    """Provider settings, prompt template and per-sample reference block: shared by judging and planning."""
+    cfg = llm_config if llm_config is not None else load_llm_config()
+    provider_cfg = cfg.get("providers", {}).get(provider)
+    if provider_cfg is None:
+        defaults = {"groq": "llama-3.3-70b-versatile", "gemini": "gemini-2.5-flash", "mock": "deterministic-mock-v1"}
+        if provider not in defaults:
+            raise ValueError(f"Unknown LLM provider {provider!r}.")
+        provider_cfg = {"model_id": defaults[provider], "temperature": 0.0, "max_rpm": 100000}
+
+    model_id = model_id or provider_cfg["model_id"]
+    temperature = float(provider_cfg.get("temperature", 0.0))
+
+    texts = _train_texts(artifact)
+    labels = artifact.given_labels[artifact.train_mask]
+    hashes = artifact.sha1_hashes[artifact.train_mask]
+
+    if quiet:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            medoid_indices, references, medoids_hash, ref_pool_status = extract_clean_medoids(artifact)
+    else:
+        medoid_indices, references, medoids_hash, ref_pool_status = extract_clean_medoids(artifact)
+    reference_pool_degraded = bool(ref_pool_status["degraded"])
+
+    effective_prompt_mode = f"{prompt_mode}_noref" if reference_pool_degraded else prompt_mode
+    template = prompt_template_override if prompt_template_override is not None else prompt_template(prompt_mode, reference_pool_degraded)
+    prompt_hash = compute_prompt_hash(template, temperature=temperature, parser_version=PARSER_VERSION)
+
+    limit_refs = (
+        max_reference_classes is not None
+        and not reference_pool_degraded
+        and len(artifact.class_names) > int(max_reference_classes)
+    )
+    if limit_refs:
+        emb_train = np.asarray(artifact.embeddings["A"][artifact.train_mask], dtype=np.float32)
+        emb_train = emb_train / np.maximum(np.linalg.norm(emb_train, axis=1, keepdims=True), 1e-12)
+        medoid_vectors = emb_train[np.asarray(medoid_indices, dtype=np.int64)]
+
+    def references_for(index: int) -> Tuple[str, str]:
+        if not limit_refs:
+            return references, medoids_hash
+        sims = medoid_vectors @ emb_train[index]
+        nearest = sorted(np.argsort(-sims, kind="mergesort")[: int(max_reference_classes)].tolist())
+        lines = [_reference_line(artifact.class_names[c], texts[medoid_indices[c]]) for c in nearest]
+        digest = hashlib.sha1("|".join(str(hashes[medoid_indices[c]]) for c in nearest).encode("utf-8")).hexdigest()
+        return "\n".join(lines), digest
+
+    return _JudgeSetup(
+        provider_cfg=provider_cfg,
+        model_id=model_id,
+        temperature=temperature,
+        texts=texts,
+        labels=labels,
+        hashes=hashes,
+        ref_pool_status=ref_pool_status,
+        reference_pool_degraded=reference_pool_degraded,
+        effective_prompt_mode=effective_prompt_mode,
+        template=template,
+        prompt_hash=prompt_hash,
+        limit_refs=limit_refs,
+        references_for=references_for,
+    )
+
+
+def plan_llm_judge(
+    artifact: DatasetArtifact,
+    provider: str = "mock",
+    *,
+    model_id: Optional[str] = None,
+    prompt_mode: str = "blind",
+    degraded_reference_policy: Literal["noref", "human_queue"] = "noref",
+    cache_db: Optional[LLMCacheDB] = None,
+    llm_config: Optional[Dict[str, Any]] = None,
+    max_reference_classes: Optional[int] = None,
+    check_cache: bool = True,
+) -> Dict[str, Any]:
+    """What ``run_llm_judge`` would do on a routed artifact, without calling any LLM.
+
+    Returns the routed count, how many of those are already in the cache for this
+    provider's model, the planned (uncached) calls and the provider's rate limit.
+    """
+    if artifact.route_bucket is None:
+        raise KeyError("artifact.route_bucket must be assigned before planning LLM calls.")
+    setup = _judge_setup(
+        artifact,
+        provider,
+        model_id=model_id,
+        prompt_mode=prompt_mode,
+        llm_config=llm_config,
+        prompt_template_override=None,
+        max_reference_classes=max_reference_classes,
+        quiet=True,
+    )
+    routed = np.flatnonzero(np.asarray(artifact.route_bucket) == "llm_judge")
+    to_human = setup.reference_pool_degraded and degraded_reference_policy == "human_queue"
+    if check_cache:
+        cache_db = cache_db or LLMCacheDB()
+    keys: List[Dict[str, Any]] = []
+    cached = 0
+    if not to_human:
+        for index in routed:
+            _, sample_medoids_hash = setup.references_for(int(index))
+            hit = check_cache and cache_db.get(
+                str(setup.hashes[index]), sample_medoids_hash, setup.model_id, setup.effective_prompt_mode,
+                prompt_hash=setup.prompt_hash,
+            ) is not None
+            cached += int(hit)
+            keys.append({"train_index": int(index), "sample_sha1": str(setup.hashes[index]),
+                         "medoids_hash": sample_medoids_hash, "cached": hit})
+    n_judged = 0 if to_human else int(len(routed))
+    return {
+        "provider": provider,
+        "model_id": setup.model_id,
+        "max_rpm": float(setup.provider_cfg.get("max_rpm", 100000)),
+        "routed": int(len(routed)),
+        "judged": n_judged,
+        "cached": int(cached),
+        "planned_calls": int(n_judged - cached),
+        "effective_prompt_mode": setup.effective_prompt_mode,
+        "prompt_hash": setup.prompt_hash,
+        "reference_pool_degraded": bool(setup.reference_pool_degraded),
+        "routed_to_human_queue": bool(to_human),
+        "virtual_cost_per_1m_input_tokens": float(setup.provider_cfg.get("virtual_cost_per_1m_input_tokens", 0.0)),
+        "virtual_cost_per_1m_output_tokens": float(setup.provider_cfg.get("virtual_cost_per_1m_output_tokens", 0.0)),
+        "keys": keys,
+    }
+
+
 def run_llm_judge(
     artifact: DatasetArtifact,
     provider: str = "mock",
@@ -293,25 +461,21 @@ def run_llm_judge(
     if buckets.shape != (n_train,):
         raise ValueError("route_bucket must be train-local.")
 
-    cfg = llm_config if llm_config is not None else load_llm_config()
-    provider_cfg = cfg.get("providers", {}).get(provider)
-    if provider_cfg is None:
-        defaults = {"groq": "llama-3.3-70b-versatile", "gemini": "gemini-2.5-flash", "mock": "deterministic-mock-v1"}
-        if provider not in defaults:
-            raise ValueError(f"Unknown LLM provider {provider!r}.")
-        provider_cfg = {"model_id": defaults[provider], "temperature": 0.0, "max_rpm": 100000}
-
-    model_id = model_id or provider_cfg["model_id"]
-    temperature = float(provider_cfg.get("temperature", 0.0))
+    setup = _judge_setup(
+        artifact,
+        provider,
+        model_id=model_id,
+        prompt_mode=prompt_mode,
+        llm_config=llm_config,
+        prompt_template_override=prompt_template_override,
+        max_reference_classes=max_reference_classes,
+    )
+    provider_cfg, model_id, temperature = setup.provider_cfg, setup.model_id, setup.temperature
     limiter = rate_limiter or TokenBucketRateLimiter(float(provider_cfg.get("max_rpm", 100000)))
     cache_db = cache_db or LLMCacheDB()
 
-    texts = _train_texts(artifact)
-    labels = artifact.given_labels[artifact.train_mask]
-    hashes = artifact.sha1_hashes[artifact.train_mask]
-
-    medoid_indices, references, medoids_hash, ref_pool_status = extract_clean_medoids(artifact)
-    reference_pool_degraded = bool(ref_pool_status["degraded"])
+    texts, labels, hashes = setup.texts, setup.labels, setup.hashes
+    ref_pool_status, reference_pool_degraded = setup.ref_pool_status, setup.reference_pool_degraded
     if reference_pool_degraded:
         warnings.warn(
             "Reference pool degraded: at least one class has no trusted Tier-1/Tier-2 medoid.",
@@ -342,37 +506,12 @@ def run_llm_judge(
         }
         return artifact
 
-    effective_prompt_mode = f"{prompt_mode}_noref" if reference_pool_degraded else prompt_mode
-    if prompt_template_override is not None:
-        template = prompt_template_override
-    elif reference_pool_degraded:
-        template = BLIND_NOREF_PROMPT_TEMPLATE if prompt_mode == "blind" else ANCHORED_NOREF_PROMPT_TEMPLATE
-    else:
-        template = BLIND_PROMPT_TEMPLATE if prompt_mode == "blind" else ANCHORED_PROMPT_TEMPLATE
-
-    prompt_hash = compute_prompt_hash(template, temperature=temperature, parser_version=PARSER_VERSION)
+    effective_prompt_mode, template, prompt_hash = setup.effective_prompt_mode, setup.template, setup.prompt_hash
     names = ', '.join(f'"{name}"' for name in artifact.class_names)
     to_index = {name.casefold(): index for index, name in enumerate(artifact.class_names)}
     active_client = client or (DeterministicMockLLMClient(artifact.class_names) if provider == "mock" else None)
-
-    limit_refs = (
-        max_reference_classes is not None
-        and not reference_pool_degraded
-        and len(artifact.class_names) > int(max_reference_classes)
-    )
-    if limit_refs:
-        emb_train = np.asarray(artifact.embeddings["A"][artifact.train_mask], dtype=np.float32)
-        emb_train = emb_train / np.maximum(np.linalg.norm(emb_train, axis=1, keepdims=True), 1e-12)
-        medoid_vectors = emb_train[np.asarray(medoid_indices, dtype=np.int64)]
-
-    def _references_for(index: int) -> Tuple[str, str]:
-        if not limit_refs:
-            return references, medoids_hash
-        sims = medoid_vectors @ emb_train[index]
-        nearest = sorted(np.argsort(-sims, kind="mergesort")[: int(max_reference_classes)].tolist())
-        lines = [_reference_line(artifact.class_names[c], texts[medoid_indices[c]]) for c in nearest]
-        digest = hashlib.sha1("|".join(str(hashes[medoid_indices[c]]) for c in nearest).encode("utf-8")).hexdigest()
-        return "\n".join(lines), digest
+    limit_refs = setup.limit_refs
+    _references_for = setup.references_for
 
     calls = 0
     cache_hits = 0
@@ -471,5 +610,8 @@ __all__ = [
     "DeterministicMockLLMClient",
     "PARSER_VERSION",
     "extract_clean_medoids",
+    "plan_llm_judge",
+    "prompt_hash_for",
+    "prompt_template",
     "run_llm_judge",
 ]

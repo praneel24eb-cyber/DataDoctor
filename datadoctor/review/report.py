@@ -269,6 +269,11 @@ def build_report_files(
             ("Share of rows sent to the LLM", _pct(llm_rows / n_scored if n_scored else None, 2), f"cap {cap_fraction * 100:.0f}%"),
             ("New LLM calls (cache hits)", f"{calls:,} ({cache_hits:,})", ""),
         ]
+        if provider != "none" and judge:
+            noise_stats += [
+                ("LLM tokens in / out", f"{int(usage.get('input_tokens', 0)):,} / {int(usage.get('output_tokens', 0)):,}", ""),
+                ("Virtual cost", f"${float(usage.get('virtual_cost_usd', 0.0)):.4f}", str(judge.get("model_id") or provider)),
+            ]
         h.append("<section><h2>Estimated noise and routing</h2><div class='stats'>" + "".join(
             f"<div class='stat'><div class='v'>{_esc(v)}</div><div class='l'>{_esc(l)}"
             + (f"<span class='badge est'>{_esc(tag)}</span>" if tag else "") + "</div></div>" for l, v, tag in noise_stats) + "</div>")

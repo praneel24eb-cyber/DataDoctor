@@ -887,6 +887,7 @@ def run_audit(
     cache_dir: Optional[str | Path] = None,
     llm_cache_path: Optional[str | Path] = None,
     confirm_live: bool = False,
+    max_llm_calls: Optional[int] = None,
     progress_cb: Optional[ProgressCallback] = None,
     inspection: Optional[FileInspection] = None,
 ) -> AuditResult:
@@ -912,6 +913,7 @@ def run_audit(
     validation: ValidationReport = artifact.meta.pop("validation")
     input_info = {
         "file_name": inspection.path.name,
+        "path": str(inspection.path.resolve()),
         "sha256": inspection.sha256,
         "format": inspection.format,
         "encoding": inspection.encoding,
@@ -931,6 +933,7 @@ def run_audit(
         cache_dir=cache_dir,
         llm_cache_path=llm_cache_path,
         confirm_live=confirm_live,
+        max_llm_calls=max_llm_calls,
         progress_cb=progress,
         timings=timings,
         preview=inspection.dataframe.head(PREVIEW_ROWS),
@@ -951,6 +954,7 @@ def run_audit_artifact(
     cache_namespace: str = "user_text",
     llm_cache_path: Optional[str | Path] = None,
     confirm_live: bool = False,
+    max_llm_calls: Optional[int] = None,
     progress_cb: Optional[ProgressCallback] = None,
     timings: Optional[Dict[str, float]] = None,
     preview: Optional[pd.DataFrame] = None,
@@ -973,11 +977,16 @@ def run_audit_artifact(
     settings.validate()
     if artifact.modality != "text":
         raise AuditError("Live audits are text-only.")
-    if settings.llm_provider in LIVE_LLM_PROVIDERS and not confirm_live:
-        raise AuditError(
-            f"The {settings.llm_provider} provider makes paid live LLM calls; pass confirm_live=True "
-            "(CLI: --confirm-live) to allow them, or use the 'mock' provider."
-        )
+    if settings.llm_provider in LIVE_LLM_PROVIDERS:
+        status = llm_provider_status(settings.llm_provider)
+        if not status["available"]:
+            raise AuditError(status["reason"])
+        if not confirm_live:
+            raise AuditError(
+                f"The {settings.llm_provider} provider makes paid live LLM calls; pass confirm_live=True "
+                "(CLI: --confirm-live) to allow them, or use the 'mock' provider."
+            )
+        _load_provider_key(settings.llm_provider)
     progress = progress_cb or _noop_progress
     timings = timings if timings is not None else {}
     warnings = list(warnings or [])
@@ -1088,12 +1097,49 @@ def run_audit_artifact(
             )
             warnings.append(llm_disabled_reason)
             llm_provider = "none"
-        if llm_provider != "none":
-            from datadoctor.router.llm_judge import run_llm_judge
+        llm_routing: Optional[Dict[str, Any]] = None
+        if n_classes <= LLM_MAX_CLASSES:
+            from datadoctor.router.llm_judge import plan_llm_judge, run_llm_judge
             from datadoctor.router.sqlite_cache import LLMCacheDB
 
             policy = settings.degraded_reference_policy if settings.mode == "real-use" else "noref"
-            cache_db = LLMCacheDB(llm_cache_path) if llm_cache_path is not None else LLMCacheDB()
+            cache_db = None
+            if llm_provider != "none":
+                cache_db = LLMCacheDB(llm_cache_path) if llm_cache_path is not None else LLMCacheDB()
+            plan = plan_llm_judge(
+                sc,
+                llm_provider if llm_provider != "none" else "mock",
+                prompt_mode=settings.prompt_mode,
+                degraded_reference_policy=policy,
+                cache_db=cache_db,
+                max_reference_classes=LLM_REFERENCE_CLASSES,
+                check_cache=llm_provider != "none",
+            )
+            # Recorded so a later live run can be planned exactly (calls after cache hits) without re-running.
+            llm_routing = {
+                "prompt_mode": settings.prompt_mode,
+                "effective_prompt_mode": plan["effective_prompt_mode"],
+                "reference_pool_degraded": plan["reference_pool_degraded"],
+                "degraded_reference_policy": policy,
+                "routed_to_human_queue": plan["routed_to_human_queue"],
+                "routed": plan["routed"],
+                "keys": [
+                    {"sample_id": int(sc.sample_ids[k["train_index"]]), "sample_sha1": k["sample_sha1"], "medoids_hash": k["medoids_hash"]}
+                    for k in plan["keys"]
+                ],
+            }
+            if llm_provider in LIVE_LLM_PROVIDERS and max_llm_calls is not None and plan["planned_calls"] > int(max_llm_calls):
+                raise AuditError(
+                    f"The live LLM judge would make {plan['planned_calls']} calls, more than the {int(max_llm_calls)} confirmed. "
+                    "Nothing was sent; plan again and confirm the new count."
+                )
+        if llm_provider != "none":
+            llm_message = f"Asking the LLM judge ({llm_provider})"
+            if llm_provider in LIVE_LLM_PROVIDERS:
+                llm_message += (
+                    f": {plan['planned_calls']} calls planned after {plan['cached']} cache hits, "
+                    f"rate limit {plan['max_rpm']:g} per minute"
+                )
             _stage(
                 progress,
                 timings,
@@ -1106,7 +1152,7 @@ def run_audit_artifact(
                     cache_db=cache_db,
                     max_reference_classes=LLM_REFERENCE_CLASSES,
                 ),
-                f"Asking the LLM judge ({llm_provider})",
+                llm_message,
             )
             if sc.meta.get("llm_judge", {}).get("reference_pool_degraded"):
                 warnings.append("LLM reference pool degraded: at least one class had no trusted reference example.")
@@ -1180,6 +1226,7 @@ def run_audit_artifact(
             "router_thresholds": sc.meta.get("router_thresholds", {}),
             "bucket_counts": written["bucket_counts"],
             "llm_judge": judge_meta,
+            "llm_routing": llm_routing,
             "coords_method": coords_method,
             "cache_stats": cache_stats,
             "embedding_chunks": chunk_stats,
@@ -1437,6 +1484,252 @@ def list_decisions(run_dir: str | Path, *, latest_only: bool = False) -> List[Di
     return ReviewStore(run_dir / "review.sqlite").decisions(str(run["dataset_fingerprint"]), latest_only=latest_only)
 
 
+# ---------------------------------------------------------------------------
+# LLM in the product (P5)
+# ---------------------------------------------------------------------------
+
+LLM_PROVIDER_KEYS = {"groq": "GROQ_API_KEY", "gemini": "GEMINI_API_KEY"}
+LLM_PROVIDER_SDKS = {"groq": ("groq", "groq"), "gemini": ("google.generativeai", "google-generativeai")}
+EST_INPUT_TOKENS_PER_CALL = 200   # rough planning figures (same as the research LLM eval)
+EST_OUTPUT_TOKENS_PER_CALL = 40
+
+
+def _dotenv_paths() -> List[Path]:
+    """Where a .env file may hold API keys: $DATADOCTOR_DOTENV if set, else ./.env and the repo's .env."""
+    explicit = os.environ.get("DATADOCTOR_DOTENV")
+    if explicit:
+        return [Path(explicit)]
+    out: List[Path] = []
+    for p in (Path.cwd() / ".env", Path(__file__).resolve().parents[1] / ".env"):
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def _dotenv_value(name: str) -> Optional[str]:
+    """A key's value from a .env file. Internal: values are never logged, returned to callers or stored."""
+    for path in _dotenv_paths():
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):]
+            key, sep, value = line.partition("=")
+            if sep and key.strip() == name:
+                value = value.strip().strip('"').strip("'")
+                if value:
+                    return value
+    return None
+
+
+def _sdk_installed(module: str) -> bool:
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def llm_provider_status(provider: Optional[str] = None) -> Any:
+    """Whether each LLM provider can be used, and why not. Never exposes key values.
+
+    A live provider is available only when its API key is set (environment or
+    .env) and its SDK is installed. With ``provider`` given, returns that one
+    provider's status; otherwise a list for none, mock, groq and gemini.
+    """
+    from datadoctor.router.llm_config import load_llm_config
+
+    providers_cfg = load_llm_config().get("providers", {})
+    names = [provider] if provider is not None else ["none", "mock", "groq", "gemini"]
+    out: List[Dict[str, Any]] = []
+    for name in names:
+        if name not in LLM_PROVIDERS:
+            raise AuditError(f"Unknown LLM provider {name!r}; choose one of {sorted(LLM_PROVIDERS)}.")
+        cfg = providers_cfg.get(name, {})
+        status: Dict[str, Any] = {
+            "provider": name,
+            "live": name in LIVE_LLM_PROVIDERS,
+            "model_id": cfg.get("model_id"),
+            "max_rpm": cfg.get("max_rpm"),
+            "key_name": LLM_PROVIDER_KEYS.get(name),
+            "key_source": None,
+            "available": True,
+            "reason": "",
+        }
+        if name == "none":
+            status["reason"] = "No LLM: routed samples stay in the review queue."
+        elif name == "mock":
+            status["reason"] = "Offline placeholder. Its rationales are labelled 'Mock LLM (placeholder)'."
+        else:
+            key = LLM_PROVIDER_KEYS[name]
+            module, package = LLM_PROVIDER_SDKS[name]
+            if os.environ.get(key):
+                status["key_source"] = "environment"
+            elif _dotenv_value(key):
+                status["key_source"] = ".env"
+            if status["key_source"] is None:
+                status["available"] = False
+                status["reason"] = f"Live {name} is off: set {key} in the environment or in a .env file to enable it."
+            elif not _sdk_installed(module):
+                status["available"] = False
+                status["reason"] = f"Live {name} is off: its SDK is not installed (pip install {package}, or the project's [llm] extra)."
+            else:
+                status["reason"] = f"API key found ({status['key_source']}); rate limit {cfg.get('max_rpm')} requests per minute."
+        out.append(status)
+    return out[0] if provider is not None else out
+
+
+def _load_provider_key(provider: str) -> None:
+    """Put a .env key into this process's environment for the provider SDK (the value is never shown)."""
+    key = LLM_PROVIDER_KEYS.get(provider)
+    if key and not os.environ.get(key):
+        value = _dotenv_value(key)
+        if value:
+            os.environ[key] = value
+
+
+@dataclass
+class LLMPlan:
+    """What a live LLM run on an existing audit would cost, shown before the user confirms."""
+
+    run_id: str
+    provider: str
+    available: bool
+    reason: str
+    model_id: Optional[str]
+    max_rpm: float
+    n_scored: int
+    budget_cap_fraction: float
+    routed: int
+    judged: int
+    cached: int
+    planned_calls: int
+    estimated_seconds: float
+    estimated_virtual_cost_usd: float
+    routed_to_human_queue: bool
+    message: str
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def plan_live_llm(run_dir: str | Path, provider: str, *, llm_cache_path: Optional[str | Path] = None) -> LLMPlan:
+    """Plan a live LLM run on an audit: the routed samples, cache hits, calls left and the rate limit. Sends nothing."""
+    from datadoctor.router.llm_config import compute_virtual_cost_usd, load_llm_config
+    from datadoctor.router.llm_judge import prompt_hash_for
+    from datadoctor.router.sqlite_cache import LLMCacheDB
+
+    data = load_run(run_dir)
+    run = data.run
+    if data.scores is None:
+        raise AuditError("This is a hygiene-only run (no labels); there is nothing for the LLM judge to check.")
+    if provider not in LIVE_LLM_PROVIDERS:
+        raise AuditError(f"{provider!r} is not a live provider; choose one of {sorted(LIVE_LLM_PROVIDERS)}.")
+    status = llm_provider_status(provider)
+    routing = run.get("llm_routing")
+    settings = run.get("settings") or {}
+    cap = float(settings.get("budget_cap_fraction", 0.02))
+    n_scored = int(run.get("n_scored", 0))
+    if routing is None:
+        reason = (run.get("llm_judge") or {}).get("disabled_reason") or "This run has no LLM routing record; audit the file again."
+        return LLMPlan(run["run_id"], provider, False, reason, status.get("model_id"), float(status.get("max_rpm") or 0), n_scored,
+                       cap, 0, 0, 0, 0, 0.0, 0.0, False, reason)
+    pcfg = load_llm_config().get("providers", {}).get(provider, {})
+    model_id = str(pcfg.get("model_id"))
+    max_rpm = float(pcfg.get("max_rpm", 0) or 0)
+    phash = prompt_hash_for(routing["prompt_mode"], bool(routing["reference_pool_degraded"]), float(pcfg.get("temperature", 0.0)))
+    keys = routing.get("keys") or []
+    cache_db = LLMCacheDB(llm_cache_path) if llm_cache_path is not None else LLMCacheDB()
+    cached = sum(
+        cache_db.get(k["sample_sha1"], k["medoids_hash"], model_id, routing["effective_prompt_mode"], prompt_hash=phash) is not None
+        for k in keys
+    )
+    judged = 0 if routing.get("routed_to_human_queue") else len(keys)
+    planned = max(judged - cached, 0)
+    seconds = 60.0 * planned / max_rpm if max_rpm > 0 else 0.0
+    cost = float(compute_virtual_cost_usd(planned * EST_INPUT_TOKENS_PER_CALL, planned * EST_OUTPUT_TOKENS_PER_CALL, pcfg))
+    if routing.get("routed_to_human_queue"):
+        message = ("The reference pool is degraded and the policy sends routed samples to human review, "
+                   "so the live judge would make no calls.")
+    else:
+        message = (
+            f"{judged} of {n_scored} scored rows are routed to the LLM judge (cap {cap * 100:g}%). "
+            f"{cached} are already cached for {model_id}, so {planned} live call(s) are planned. "
+            f"Rate limit {max_rpm:g} per minute: about {seconds / 60:.1f} min. "
+            f"Rough virtual cost ${cost:.4f}."
+        )
+    if not status["available"]:
+        message = f"{status['reason']} {message}"
+    return LLMPlan(run["run_id"], provider, bool(status["available"]), status["reason"], model_id, max_rpm, n_scored, cap,
+                   int(routing.get("routed", len(keys))), judged, int(cached), int(planned), round(seconds, 1), round(cost, 6),
+                   bool(routing.get("routed_to_human_queue")), message)
+
+
+def run_live_llm(
+    run_dir: str | Path,
+    provider: str,
+    *,
+    confirm_live: bool = False,
+    max_calls: Optional[int] = None,
+    runs_dir: Optional[str | Path] = None,
+    cache_dir: Optional[str | Path] = None,
+    llm_cache_path: Optional[str | Path] = None,
+    progress_cb: Optional[ProgressCallback] = None,
+) -> AuditResult:
+    """Re-run an audit with a live LLM judge after the user has seen and confirmed the plan.
+
+    The new run has its own run directory (the settings differ). It never makes more
+    calls than were planned (or ``max_calls``), and reviewer decisions already
+    recorded on the source run are copied across.
+    """
+    from datadoctor.review.store import ReviewStore
+
+    run_dir = Path(run_dir)
+    plan = plan_live_llm(run_dir, provider, llm_cache_path=llm_cache_path)
+    if not plan.available:
+        raise AuditError(plan.reason)
+    if not confirm_live:
+        raise AuditError(f"{plan.message} Nothing was sent: confirm to make these calls (CLI: --confirm-live).")
+    run = load_run(run_dir).run
+    info = run.get("input") or {}
+    path = Path(info.get("path") or "")
+    if not info.get("path") or not path.exists():
+        raise AuditError(f"The input file {info.get('file_name')!r} is no longer where it was audited; audit it again with the live provider.")
+    header = (info.get("details") or {}).get("header")
+    inspection = inspect_file(path, header=header if isinstance(header, bool) else None)
+    if inspection.sha256 != info.get("sha256"):
+        raise AuditError(f"{path.name} has changed since it was audited; audit it again with the live provider.")
+    settings = AuditSettings(**{**run["settings"], "llm_provider": provider})
+    mapping = ColumnMapping(**run["column_mapping"])
+    result = run_audit(
+        path,
+        mapping,
+        settings,
+        runs_dir=runs_dir if runs_dir is not None else run_dir.parent,
+        cache_dir=cache_dir,
+        llm_cache_path=llm_cache_path,
+        confirm_live=True,
+        max_llm_calls=plan.planned_calls if max_calls is None else min(int(max_calls), plan.planned_calls),
+        progress_cb=progress_cb,
+        inspection=inspection,
+    )
+    source = ReviewStore(run_dir / "review.sqlite").decisions(str(run["dataset_fingerprint"]))
+    if source and not result.reused and result.run.get("dataset_fingerprint") == run["dataset_fingerprint"]:
+        target = ReviewStore(result.run_dir / "review.sqlite")
+        for d in source:
+            note = f"copied from run {run['run_id']} (decision {d['decision_id']})" + (f": {d['note']}" if d.get("note") else "")
+            target.add(fingerprint=d["dataset_fingerprint"], sample_id=d["sample_id"], sample_sha1=d["sample_sha1"],
+                       original_label=d["original_label"], decision=d["decision"], suggested_label=d["suggested_label"],
+                       suggestion_source=d["suggestion_source"], final_label=d["final_label"], reviewer=d["reviewer"],
+                       note=note, created_at=d["created_at"])
+        build_report(result.run_dir)
+    return result
+
+
 EXPORT_POLICIES = ("reviewed_only", "reviewed_plus_llm_accepted", "reviewed_plus_auto_flag")
 # run.json keys copied into audit_log.json so the export records how the run was made.
 AUDIT_LOG_RUN_KEYS = (
@@ -1503,6 +1796,10 @@ __all__ = [
     "STAGES",
     "AuditPlan",
     "EXPORT_POLICIES",
+    "LLMPlan",
+    "llm_provider_status",
+    "plan_live_llm",
+    "run_live_llm",
     "build_report",
     "build_scoring_view",
     "oof_fold_count",
