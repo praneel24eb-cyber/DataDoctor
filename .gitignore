@@ -11,3 +11,6 @@ __pycache__/
 reports/
 
 data/
+
+# Workspace-local test scratch
+.tmp/
