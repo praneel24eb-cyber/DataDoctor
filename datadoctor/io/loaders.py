@@ -225,9 +225,15 @@ def load_from_csv(
     dataset_name: Optional[str] = None,
     **kwargs,
 ) -> DatasetArtifact:
-    """Reads a CSV file into a DatasetArtifact."""
+    """Reads a delimited text file into a DatasetArtifact.
+
+    Kept for backward compatibility; parsing goes through the universal reader
+    (encoding fallback, delimiter sniffing, every DD4 format).
+    """
+    from datadoctor.io.universal import inspect_file
+
     filepath = Path(filepath)
-    df = pd.read_csv(filepath)
+    df = inspect_file(filepath).dataframe
     name = dataset_name or filepath.stem
     return load_from_dataframe(
         df,

@@ -217,7 +217,7 @@ def test_failed_audit_leaves_no_partial_run_directory(tmp_path, monkeypatch, dir
 
 def test_bad_column_mapping_is_a_clear_error(tmp_path, extractor, dirs):
     csv = _write_csv(tmp_path / "data.csv")
-    with pytest.raises(AuditError, match="not found"):
+    with pytest.raises(AuditError, match="not in the file"):
         service.run_audit(csv, ColumnMapping(label_col="category"), AuditSettings(), **dirs)
 
 
@@ -320,7 +320,7 @@ def test_cli_audit_is_a_thin_wrapper(tmp_path, extractor, dirs):
     again = CliRunner().invoke(app, args)
     assert again.exit_code == 0 and "reusing" in again.output
     bad = CliRunner().invoke(app, ["audit", str(csv), "--label-col", "nope", "--runs-dir", str(dirs["runs_dir"])])
-    assert bad.exit_code == 1 and "Traceback" not in bad.output and "not found" in bad.output
+    assert bad.exit_code == 1 and "Traceback" not in bad.output and "not in the file" in bad.output
 
 
 def test_review_store_closes_its_sqlite_connections(tmp_path, monkeypatch):

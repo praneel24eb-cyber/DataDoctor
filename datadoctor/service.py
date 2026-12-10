@@ -35,6 +35,8 @@ import numpy as np
 import pandas as pd
 
 from datadoctor import __version__ as DATADOCTOR_VERSION
+from datadoctor.io import universal
+from datadoctor.io.universal import FileInspection, InputError, ValidationReport
 from datadoctor.schema import DatasetArtifact
 
 logger = logging.getLogger(__name__)
@@ -66,8 +68,9 @@ ProgressCallback = Callable[[str, float, str], None]
 Mode = Literal["real-use", "benchmark"]
 
 
-class AuditError(ValueError):
-    """A user-facing problem with the input or the settings (never a bug)."""
+# A user-facing problem with the input or the settings (never a bug). The same
+# class as the input layer's error, so callers catch one exception type.
+AuditError = InputError
 
 
 # ---------------------------------------------------------------------------
@@ -255,28 +258,35 @@ def _versions() -> Dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class FileInspection:
-    """Result of parsing an input file, before any column mapping is applied."""
-
-    path: Path
-    dataframe: pd.DataFrame
-    format: str
-    encoding: Optional[str]
-    sha256: str
-    warnings: List[str] = field(default_factory=list)
-
-
 def inspect_file(path: str | Path) -> FileInspection:
-    """Parse an input file into a DataFrame. (P2 extends this to every supported format.)"""
-    path = Path(path)
-    if not path.exists():
-        raise AuditError(f"File not found: {path}")
-    try:
-        df = pd.read_csv(path)
-    except (pd.errors.ParserError, UnicodeDecodeError, pd.errors.EmptyDataError) as exc:
-        raise AuditError(f"Could not read {path.name} as CSV: {exc}") from exc
-    return FileInspection(path=path, dataframe=df, format="csv", encoding="utf-8", sha256=sha256_file(path))
+    """Detect format and encoding, parse the file and suggest a column mapping (P2)."""
+    return universal.inspect_file(path)
+
+
+def suggested_mapping(inspection: FileInspection, **overrides: Optional[str]) -> ColumnMapping:
+    """The auto-suggested mapping, with any non-None override applied."""
+    s = inspection.suggestion
+    mapping = ColumnMapping(text_col=s.text_col or "", label_col=s.label_col, split_col=s.split_col, id_col=s.id_col)
+    for key, value in overrides.items():
+        if value is not None:
+            setattr(mapping, key, value)
+    if not mapping.text_col:
+        raise AuditError("No text column found. Choose the column that holds the text.")
+    return mapping
+
+
+def validate_input(inspection: FileInspection, mapping: ColumnMapping, settings: Optional[AuditSettings] = None) -> ValidationReport:
+    """The validation report shown before a run (rows dropped, classes, ids, long texts, encoding)."""
+    settings = settings or AuditSettings()
+    return universal.validate_mapping(
+        inspection,
+        mapping.text_col,
+        mapping.label_col,
+        split_col=mapping.split_col,
+        id_col=mapping.id_col,
+        true_label_col=mapping.true_label_col if settings.mode == "benchmark" else None,
+        backbone_id=settings.backbone_a,
+    )
 
 
 def _stratified_subsample(df: pd.DataFrame, label_col: str, max_rows: int, seed: int) -> pd.DataFrame:
@@ -298,47 +308,49 @@ def load_dataset(
 ) -> DatasetArtifact:
     """Build a DatasetArtifact from a parsed file and a column mapping.
 
+    Rows with empty text or a missing label are dropped (and reported).
     Without a split column every row is audited (all ``train``; DD9).
     In Real-Use mode the clean-label column is never read.
+    The validation report is stored in ``artifact.meta["validation"]``.
     """
     from datadoctor.io.loaders import load_from_dataframe
 
-    df = inspection.dataframe
-    missing = [c for c in (mapping.text_col, mapping.label_col, mapping.split_col, mapping.id_col) if c and c not in df.columns]
-    if settings.mode == "benchmark" and mapping.true_label_col and mapping.true_label_col not in df.columns:
-        missing.append(mapping.true_label_col)
-    if missing:
-        raise AuditError(f"Column(s) not found in {inspection.path.name}: {missing}. Available: {list(df.columns)}")
     if not mapping.label_col:
         raise AuditError("A label column is required to audit labels; use the hygiene-only scan for unlabelled data.")
-
-    df = df.copy()
-    df["__dd_source_row__"] = np.arange(len(df), dtype=np.int64)
-    if settings.max_rows is not None:
-        df = _stratified_subsample(df, mapping.label_col, settings.max_rows, settings.seed)
-    df = df.reset_index(drop=True)
-
-    split_col = mapping.split_col
-    if split_col is None:
-        df["__dd_split__"] = "train"
-        split_col = "__dd_split__"
     true_label_col = mapping.true_label_col if settings.mode == "benchmark" else None
+    df, report = universal.prepare_labelled_frame(
+        inspection.dataframe,
+        mapping.text_col,
+        mapping.label_col,
+        split_col=mapping.split_col,
+        id_col=mapping.id_col,
+        true_label_col=true_label_col,
+        encoding=inspection.encoding,
+        backbone_id=settings.backbone_a,
+    )
+    report.warnings = list(inspection.warnings) + report.warnings
+    if not report.can_audit_labels:
+        raise AuditError(report.blocking_reason or "This file cannot be audited.")
+    if settings.max_rows is not None and len(df) > settings.max_rows:
+        df = _stratified_subsample(df, mapping.label_col, settings.max_rows, settings.seed).reset_index(drop=True)
+        report.warnings.append(f"Audited a stratified sample of {len(df)} of {report.rows_kept} rows (max_rows).")
 
     try:
         artifact = load_from_dataframe(
             df,
             text_col=mapping.text_col,
             label_col=mapping.label_col,
-            split_col=split_col,
+            split_col=universal.SPLIT_COL,
             true_label_col=true_label_col,
             dataset_name=dataset_name or inspection.path.stem,
             seed=settings.seed,
         )
     except (KeyError, ValueError) as exc:
         raise AuditError(str(exc)) from exc
-    artifact.meta["source_row"] = df["__dd_source_row__"].to_numpy(dtype=np.int64)
+    artifact.meta["source_row"] = df[universal.SOURCE_ROW_COL].to_numpy(dtype=np.int64)
     if mapping.id_col:
         artifact.meta["source_id"] = df[mapping.id_col].astype(str).to_numpy()
+    artifact.meta["validation"] = report
     return artifact
 
 
@@ -469,11 +481,21 @@ def _neighbours_frame(artifact: DatasetArtifact) -> pd.DataFrame:
     return out.astype({"sample_id": np.int64, "rank": np.int64, "neighbour_id": np.int64, "similarity": np.float32, "neighbour_label": np.int64})
 
 
-def _hygiene_frame(artifact: DatasetArtifact, report) -> pd.DataFrame:
+def _hygiene_frame(artifact: DatasetArtifact, report, *, labelled: bool = True) -> pd.DataFrame:
+    """HygieneReport rows plus label names, source rows and text for both samples of each pair."""
     df = report.to_dataframe()
     names = list(artifact.class_names)
+    source_row = np.asarray(artifact.meta.get("source_row", np.arange(len(artifact.sample_ids))), dtype=np.int64)
+    texts = artifact.raw_references
     for side in ("i", "j"):
-        df[f"label_name_{side}"] = [names[int(v)] if 0 <= int(v) < len(names) else "" for v in df[f"label_{side}"]]
+        idx = df[side].astype(int).to_numpy()
+        if labelled:
+            df[f"label_name_{side}"] = [names[int(v)] if 0 <= int(v) < len(names) else "" for v in df[f"label_{side}"]]
+        df[f"source_row_{side}"] = source_row[idx] if len(idx) else np.empty(0, dtype=np.int64)
+        df[f"text_{side}"] = [str(texts[k]) for k in idx]
+    if not labelled:
+        df = df.drop(columns=["label_i", "label_j"])
+        df = df[df["issue"] != "label_conflict"].reset_index(drop=True)
     return df
 
 
@@ -521,7 +543,7 @@ def run_is_complete(run_dir: Path) -> bool:
 
 def run_audit(
     path: str | Path,
-    mapping: ColumnMapping,
+    mapping: Optional[ColumnMapping] = None,
     settings: Optional[AuditSettings] = None,
     *,
     runs_dir: Optional[str | Path] = None,
@@ -534,11 +556,13 @@ def run_audit(
     """Audit a labelled file end to end and write its run directory.
 
     An identical (file, mapping, settings) audit reuses the existing complete run.
+    Without a mapping the auto-suggested columns are used.
     """
     settings = settings or AuditSettings()
     settings.validate()
     progress = progress_cb or _noop_progress
     inspection = inspection or inspect_file(path)
+    mapping = mapping or suggested_mapping(inspection)
     run_id = compute_run_id(inspection.sha256, mapping, settings)
     runs_root = Path(runs_dir) if runs_dir is not None else default_runs_dir()
     if run_is_complete(runs_root / run_id):
@@ -548,12 +572,15 @@ def run_audit(
 
     timings: Dict[str, float] = {}
     artifact = _stage(progress, timings, "parse", lambda: load_dataset(inspection, mapping, settings), "Parsing input")
+    validation: ValidationReport = artifact.meta.pop("validation")
     input_info = {
         "file_name": inspection.path.name,
         "sha256": inspection.sha256,
         "format": inspection.format,
         "encoding": inspection.encoding,
+        "details": inspection.details,
         "rows_in_file": int(len(inspection.dataframe)),
+        "suggestion": inspection.suggestion.to_dict(),
     }
     return run_audit_artifact(
         artifact,
@@ -561,7 +588,8 @@ def run_audit(
         run_id=run_id,
         mapping=mapping,
         input_info=input_info,
-        warnings=list(inspection.warnings),
+        validation=validation.to_dict(),
+        warnings=list(validation.warnings),
         runs_dir=runs_root,
         cache_dir=cache_dir,
         llm_cache_path=llm_cache_path,
@@ -579,6 +607,7 @@ def run_audit_artifact(
     run_id: str,
     mapping: Optional[ColumnMapping] = None,
     input_info: Optional[Dict[str, Any]] = None,
+    validation: Optional[Dict[str, Any]] = None,
     warnings: Optional[List[str]] = None,
     runs_dir: Optional[str | Path] = None,
     cache_dir: Optional[str | Path] = None,
@@ -753,6 +782,7 @@ def run_audit_artifact(
             "dataset_name": artifact.dataset_name,
             "input": input_info or {},
             "column_mapping": asdict(mapping) if mapping is not None else None,
+            "validation": validation,
             "mode": settings.mode,
             "settings": asdict(settings),
             "backbones": {"A": settings.backbone_a, "B": settings.backbone_b},
@@ -783,7 +813,7 @@ def run_audit_artifact(
 
 def run_hygiene_only(
     path: str | Path,
-    text_col: str,
+    text_col: Optional[str] = None,
     *,
     split_col: Optional[str] = None,
     backbone_a: str = "minilm_l6",
@@ -792,16 +822,20 @@ def run_hygiene_only(
     progress_cb: Optional[ProgressCallback] = None,
     inspection: Optional[FileInspection] = None,
 ) -> AuditResult:
-    """Duplicate / near-duplicate / leakage scan for a file with no label column (DD5)."""
+    """Duplicate / near-duplicate / leakage scan without labels (DD5).
+
+    Used for unlabelled files, and offered for labelled files too small to audit.
+    """
     from datadoctor.extractors.cache import compute_sha1_hash
     from datadoctor.hygiene.scanner import scan_dataset_hygiene
 
     progress = progress_cb or _noop_progress
     inspection = inspection or inspect_file(path)
-    df = inspection.dataframe
-    for col in (text_col, split_col):
-        if col and col not in df.columns:
-            raise AuditError(f"Column {col!r} not found in {inspection.path.name}. Available: {list(df.columns)}")
+    text_col = text_col or inspection.suggestion.text_col
+    if not text_col:
+        raise AuditError("No text column found. Choose the column that holds the text.")
+    if split_col is None and inspection.suggestion.split_col and inspection.suggestion.label_col is None:
+        split_col = inspection.suggestion.split_col
     mapping = ColumnMapping(text_col=text_col, label_col=None, split_col=split_col)
     settings = AuditSettings(backbone_a=backbone_a, llm_provider="none")
     run_id = compute_run_id(inspection.sha256, mapping, settings) + "h"
@@ -810,23 +844,33 @@ def run_hygiene_only(
         run = json.loads((runs_root / run_id / "run.json").read_text(encoding="utf-8"))
         return AuditResult(run_id=run_id, run_dir=runs_root / run_id, reused=True, run=run)
 
+    timings: Dict[str, float] = {}
+
+    def _parse() -> tuple[pd.DataFrame, ValidationReport]:
+        frame, rep = universal.prepare_labelled_frame(
+            inspection.dataframe, text_col, None, split_col=split_col, encoding=inspection.encoding, backbone_id=backbone_a
+        )
+        rep.warnings = list(inspection.warnings) + rep.warnings
+        if rep.blocking_reason and rep.blocking_reason.startswith("The split column"):
+            raise AuditError(rep.blocking_reason)
+        if frame.empty:
+            raise AuditError("Every row has empty text; there is nothing to scan.")
+        return frame, rep
+
+    df, report = _stage(progress, timings, "parse", _parse, "Parsing input")
     texts = df[text_col].astype(str).tolist()
     n = len(texts)
-    split = np.array([str(s) for s in df[split_col]]) if split_col else np.full(n, "train")
-    bad = set(split.tolist()) - {"train", "test"}
-    if bad:
-        raise AuditError(f"Split values must be 'train' or 'test'; found {sorted(bad)}.")
     artifact = DatasetArtifact(
         dataset_name=inspection.path.stem,
         modality="text",
         sample_ids=np.arange(n, dtype=np.int64),
-        split=split,
+        split=df[universal.SPLIT_COL].to_numpy(dtype="<U5"),
         raw_references=texts,
         sha1_hashes=np.array([compute_sha1_hash(t) for t in texts], dtype="<U40"),
         class_names=["(unlabelled)"],
         given_labels=np.zeros(n, dtype=np.int64),
+        meta={"source_row": df[universal.SOURCE_ROW_COL].to_numpy(dtype=np.int64)},
     )
-    timings: Dict[str, float] = {}
     cache_stats: Dict[str, Dict[str, int]] = {}
     cache_root = Path(cache_dir) if cache_dir is not None else default_cache_dir()
     final_dir, staging = _prepare_run_dir(runs_root, run_id)
@@ -836,11 +880,10 @@ def run_hygiene_only(
             lambda: get_text_embeddings(artifact, backbone_a, cache_root, cache_stats=cache_stats),
             f"Embedding with backbone A ({backbone_a})",
         )
-        report = _stage(progress, timings, "hygiene", lambda: scan_dataset_hygiene(artifact), "Scanning for duplicates and leakage")
-        hygiene = report.to_dataframe().drop(columns=["label_i", "label_j"])
-        hygiene = hygiene[hygiene["issue"] != "label_conflict"]
-        hygiene.to_csv(staging / "hygiene.csv", index=False)
+        hygiene_report = _stage(progress, timings, "hygiene", lambda: scan_dataset_hygiene(artifact), "Scanning for duplicates and leakage")
+        _hygiene_frame(artifact, hygiene_report, labelled=False).to_csv(staging / "hygiene.csv", index=False)
         _write_preview(inspection, staging)
+        progress("write", 1.0, "Hygiene scan complete")
         run = {
             "run_format_version": RUN_FORMAT_VERSION,
             "run_id": run_id,
@@ -853,17 +896,20 @@ def run_hygiene_only(
                 "sha256": inspection.sha256,
                 "format": inspection.format,
                 "encoding": inspection.encoding,
-                "rows_in_file": int(n),
+                "details": inspection.details,
+                "rows_in_file": int(len(inspection.dataframe)),
+                "suggestion": inspection.suggestion.to_dict(),
             },
             "column_mapping": asdict(mapping),
+            "validation": report.to_dict(),
             "mode": "real-use",
             "backbones": {"A": backbone_a},
             "n_rows": int(n),
-            "hygiene_summary": {k: v for k, v in report.summary.items() if k != "n_label_conflict_pairs"},
+            "hygiene_summary": {k: v for k, v in hygiene_report.summary.items() if k != "n_label_conflict_pairs"},
             "cache_stats": cache_stats,
             "versions": _versions(),
             "timings_s": timings,
-            "warnings": list(inspection.warnings) + ["No label column: hygiene-only scan (duplicates, near-duplicates, leakage)."],
+            "warnings": list(report.warnings) + ["No labels used: hygiene-only scan (duplicates, near-duplicates, leakage)."],
         }
         _atomic_write_text(staging / "run.json", json.dumps(run, indent=2, default=_json_default))
         _finalise_run_dir(staging, final_dir)
@@ -997,6 +1043,8 @@ __all__ = [
     "get_text_embeddings",
     "inspect_file",
     "list_decisions",
+    "suggested_mapping",
+    "validate_input",
     "load_dataset",
     "load_run",
     "record_decision",

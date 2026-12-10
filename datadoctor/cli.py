@@ -17,11 +17,13 @@ def info():
 
 @app.command()
 def audit(
-    dataset: str = typer.Argument(..., help="Path to a labelled text file (CSV), or 'ag_news' for the benchmark dataset."),
-    text_col: str = typer.Option("text", help="Text column."),
-    label_col: str = typer.Option("label", help="Observed-label column."),
-    split_col: Optional[str] = typer.Option(None, help="Optional train/test split column. Without it every row is audited."),
-    id_col: Optional[str] = typer.Option(None, help="Optional id column, kept for traceability."),
+    dataset: str = typer.Argument(
+        ..., help="Labelled text file (CSV, TSV, JSONL/JSON, .xlsx, Parquet, fastText/tab .txt, folder or zip of <label>/*.txt), or 'ag_news'."
+    ),
+    text_col: Optional[str] = typer.Option(None, help="Text column (default: auto-suggested)."),
+    label_col: Optional[str] = typer.Option(None, help="Observed-label column (default: auto-suggested)."),
+    split_col: Optional[str] = typer.Option(None, help="Train/test split column (default: auto-suggested). Without one every row is audited."),
+    id_col: Optional[str] = typer.Option(None, help="Id column, kept for traceability (default: auto-suggested)."),
     true_label_col: Optional[str] = typer.Option(None, help="Clean-label column (benchmark mode only; ignored in real-use)."),
     mode: Literal["benchmark", "real-use"] = typer.Option(
         "real-use", help="benchmark exposes latent labels for evaluation; real-use never stores them."
@@ -69,12 +71,22 @@ def audit(
                 confirm_live=confirm_live, progress_cb=_progress,
             )
         elif Path(dataset).exists():
-            mapping = service.ColumnMapping(
-                text_col=text_col, label_col=label_col, split_col=split_col, id_col=id_col, true_label_col=true_label_col
+            inspection = service.inspect_file(dataset)
+            mapping = service.suggested_mapping(
+                inspection, text_col=text_col, label_col=label_col, split_col=split_col, id_col=id_col,
+                true_label_col=true_label_col,
+            )
+            if not mapping.label_col:
+                console.print("[bold red]No label column found.[/bold red] Pass --label-col, or run `datadoctor hygiene` for a duplicate/leakage scan.")
+                raise typer.Exit(code=1)
+            console.print(
+                f"Format: {inspection.format} (encoding {inspection.encoding or 'n/a'}); text column '{mapping.text_col}', "
+                f"label column '{mapping.label_col}'"
+                + (f", split column '{mapping.split_col}'" if mapping.split_col else "")
             )
             result = service.run_audit(
                 dataset, mapping, settings, runs_dir=runs_dir, cache_dir=cache_dir,
-                confirm_live=confirm_live, progress_cb=_progress,
+                confirm_live=confirm_live, progress_cb=_progress, inspection=inspection,
             )
         else:
             console.print(f"[bold red]File not found: {dataset}[/bold red]")
@@ -104,41 +116,73 @@ def audit(
 
 
 @app.command()
-def hygiene(
-    dataset: str = typer.Argument("ag_news", help="Dataset name ('ag_news', 'cifar10') or path to CSV"),
-    subsample: Optional[int] = typer.Option(500, help="Subsample train size"),
-    text_col: str = typer.Option("text", help="Text column for custom CSV input."),
-    label_col: str = typer.Option("label", help="Label column for custom CSV input."),
-    split_col: Optional[str] = typer.Option(None, help="Optional train/test split column."),
-    output: Optional[str] = typer.Option(None, help="Optional CSV output path."),
+def inspect(
+    dataset: str = typer.Argument(..., help="File, folder or zip to inspect."),
+    text_col: Optional[str] = typer.Option(None, help="Override the suggested text column."),
+    label_col: Optional[str] = typer.Option(None, help="Override the suggested label column."),
+    split_col: Optional[str] = typer.Option(None, help="Override the suggested split column."),
+    id_col: Optional[str] = typer.Option(None, help="Override the suggested id column."),
 ):
-    """Executes 3-pass hygiene scanner for exact duplicates, near-duplicates, and leakage."""
-    from datadoctor.io.loaders import load_ag_news, load_from_csv
-    from datadoctor.extractors.text import extract_text_embeddings
-    from datadoctor.hygiene.scanner import scan_dataset_hygiene
+    """Show the detected format, suggested columns and validation report, without auditing."""
+    from datadoctor import service
 
-    if dataset == "ag_news":
-        artifact = load_ag_news(subsample_train=subsample)
-    elif Path(dataset).exists():
-        artifact = load_from_csv(dataset, text_col=text_col, label_col=label_col, split_col=split_col)
-    else:
-        console.print(f"[bold red]Dataset {dataset} not supported for quick hygiene demo[/bold red]")
+    try:
+        inspection = service.inspect_file(dataset)
+        mapping = service.suggested_mapping(inspection, text_col=text_col, label_col=label_col, split_col=split_col, id_col=id_col)
+        report = service.validate_input(inspection, mapping)
+    except service.AuditError as exc:
+        console.print(f"[bold red]Cannot read {dataset}:[/bold red] {exc}")
         raise typer.Exit(code=1)
 
-    artifact.embeddings["A"] = extract_text_embeddings(artifact.raw_references, "minilm_l6")
-    report = scan_dataset_hygiene(artifact)
-    if output:
-        report.to_dataframe().to_csv(output, index=False)
-        console.print(f"Saved hygiene issue rows to {output}")
+    console.print(f"[bold]{inspection.path.name}[/bold]: {inspection.format}, encoding {inspection.encoding or 'n/a'}, {report.rows_read} rows")
+    table = Table(title="Columns")
+    table.add_column("Role", style="cyan")
+    table.add_column("Column", style="magenta")
+    table.add_column("Why")
+    reasons = inspection.suggestion.reasons
+    for role in ("text_col", "label_col", "split_col", "id_col"):
+        value = getattr(mapping, role)
+        table.add_row(role.replace("_col", ""), str(value) if value else "-", reasons.get(role, "your choice") if value else "")
+    console.print(table)
+    console.print(f"Rows kept: {report.rows_kept} (dropped {report.dropped_empty_text} empty text, {report.dropped_missing_label} missing label)")
+    if report.class_counts:
+        console.print(f"Classes ({report.n_classes}): " + ", ".join(f"{k}={v}" for k, v in report.class_counts.items()))
+    if report.split_counts:
+        console.print("Split: " + ", ".join(f"{k}={v}" for k, v in report.split_counts.items()))
+    console.print(f"Texts over {report.max_tokens} tokens: {report.long_texts} ({report.token_count_method})")
+    for warning in report.warnings:
+        console.print(f"[bold yellow]WARNING:[/bold yellow] {warning}")
+    if report.can_audit_labels:
+        console.print("[bold green]Ready for a label audit.[/bold green]")
+    else:
+        console.print(f"[bold yellow]{report.blocking_reason}[/bold yellow]")
 
-    table = Table(title=f"Hygiene Report: {dataset}")
+
+@app.command()
+def hygiene(
+    dataset: str = typer.Argument(..., help="File, folder or zip (labels not needed)."),
+    text_col: Optional[str] = typer.Option(None, help="Text column (default: auto-suggested)."),
+    split_col: Optional[str] = typer.Option(None, help="Optional train/test split column."),
+    runs_dir: Optional[str] = typer.Option(None, help="Where run directories go (default: runs/ or DATADOCTOR_RUNS_DIR)."),
+    cache_dir: Optional[str] = typer.Option(None, help="Shared embedding cache (default: DATADOCTOR_CACHE_DIR or .cache/embeddings)."),
+):
+    """Scan for exact duplicates, near-duplicates and train/test leakage (no labels needed)."""
+    from datadoctor import service
+
+    try:
+        result = service.run_hygiene_only(dataset, text_col, split_col=split_col, runs_dir=runs_dir, cache_dir=cache_dir)
+    except service.AuditError as exc:
+        console.print(f"[bold red]Cannot scan {dataset}:[/bold red] {exc}")
+        raise typer.Exit(code=1)
+
+    table = Table(title=f"Hygiene Report: {Path(dataset).name}")
     table.add_column("Hygiene Metric", style="cyan")
     table.add_column("Count", style="magenta")
-
-    for k, v in report.summary.items():
-        table.add_row(k, str(v))
-
+    for k, v in result.run["hygiene_summary"].items():
+        if not isinstance(v, dict):
+            table.add_row(k, str(v))
     console.print(table)
+    console.print(f"[bold green]Run directory: {result.run_dir}[/bold green]")
 
 
 @app.command()

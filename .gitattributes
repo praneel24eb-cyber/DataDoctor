@@ -1,0 +1,2 @@
+# Test input fixtures must stay byte-identical (no line-ending conversion).
+tests/fixtures/inputs/** -text
