@@ -43,6 +43,11 @@ def build_knn_index(
     device = torch.device(device)
     emb_tensor = torch.as_tensor(embeddings_train, dtype=torch.float32, device=device)
     hash_array = np.asarray(sha1_hashes_train).astype(str)
+    # Pre-index exact duplicates once. Scanning the full hash vector for every
+    # sample makes CIFAR-scale runs quadratic before any similarity work starts.
+    hash_to_indices = {}
+    for index, sample_hash in enumerate(hash_array):
+        hash_to_indices.setdefault(sample_hash, []).append(index)
     for start in range(0, n_samples, batch_size):
         end = min(start + batch_size, n_samples)
         with torch.no_grad():
@@ -52,7 +57,7 @@ def build_knn_index(
             # Hash masking must happen before top-k so exact copies do not evict
             # useful distinct neighbours from the candidate list.
             for local_idx, global_idx in enumerate(range(start, end)):
-                dup_indices = np.flatnonzero(hash_array == hash_array[global_idx])
+                dup_indices = hash_to_indices[hash_array[global_idx]]
                 sims_chunk[local_idx, torch.as_tensor(dup_indices, device=device)] = -torch.inf
             top_vals, top_indices = torch.topk(sims_chunk, k=actual_k, dim=1, largest=True, sorted=True)
             top_vals = top_vals.cpu().numpy()

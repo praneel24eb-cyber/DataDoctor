@@ -1,5 +1,6 @@
 from pathlib import Path
 import hashlib
+import logging
 from typing import Optional, Union
 import numpy as np
 import torch
@@ -56,6 +57,10 @@ def extract_vision_embeddings(
 
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
+    from datadoctor.extractors.runtime import configure_cpu_threads
+    configure_cpu_threads(device)
+    if str(device).startswith("cpu"):
+        batch_size = min(batch_size, 32)
 
     if backbone_id == "resnet50_tv":
         weights = ResNet50_Weights.DEFAULT
@@ -90,8 +95,10 @@ def extract_vision_embeddings(
     model.eval()
 
     all_embs = []
+    n_batches = (len(images_uint8) + batch_size - 1) // batch_size
+    report_every = max(1, n_batches // 10)
     with torch.no_grad():
-        for i in range(0, len(images_uint8), batch_size):
+        for batch_no, i in enumerate(range(0, len(images_uint8), batch_size), start=1):
             batch = list(images_uint8[i : i + batch_size])
             inputs = processor(images=batch, return_tensors="pt").to(device)
             if hasattr(model, "get_image_features"):
@@ -103,6 +110,8 @@ def extract_vision_embeddings(
                 feats = out.last_hidden_state[:, 0]
             feats = F.normalize(feats, p=2, dim=1)
             all_embs.append(feats.cpu().numpy().astype(np.float32))
+            if batch_no == 1 or batch_no % report_every == 0 or batch_no == n_batches:
+                logging.getLogger(__name__).info("%s embedding extraction: batch %d/%d", backbone_id, batch_no, n_batches)
 
     emb = np.concatenate(all_embs, axis=0)
     if cache_path is not None:

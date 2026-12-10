@@ -61,7 +61,10 @@ def _cache_path(
 ) -> Path:
     digest = hashlib.sha1("|".join(artifact.sha1_hashes.tolist()).encode("utf-8")).hexdigest()[:16]
     suffix = f"_{fit_scope}" if fit_scope else ""
-    return cache_dir / f"{artifact.dataset_name}_{digest}_{backbone_id}{suffix}.npy"
+    # CIFAR-10 clean and CIFAR-10N label variants share the exact same images;
+    # key their expensive visual features by image content rather than label set.
+    cache_prefix = "cifar10" if artifact.modality == "vision" else artifact.dataset_name
+    return cache_dir / f"{cache_prefix}_{digest}_{backbone_id}{suffix}.npy"
 
 
 def _attach_benchmark_embeddings(

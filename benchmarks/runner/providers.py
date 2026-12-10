@@ -39,6 +39,7 @@ class SyntheticProvider:
         self.dataset_name = str(dataset_name)
         self.dataset_cfg = dict(dataset_cfg)
         self._base_cache: Optional[DatasetArtifact] = None
+        self._knn_cache: Dict[str, Any] = {}
 
     def _build_base(self) -> DatasetArtifact:
         data_seed = int(self.dataset_cfg.get("data_seed", 42))
@@ -84,6 +85,7 @@ class SyntheticProvider:
             true_labels=labels.copy(),
             is_noisy=np.zeros(n_train, dtype=bool),
             embeddings={"A": emb_a, "B": emb_b, "C": emb_c},
+            knn_cache=self._knn_cache,
             meta={"data_seed": data_seed},
         )
         # Test-only perturbation used by the isolation regression test. Features,
@@ -113,6 +115,7 @@ class SyntheticProvider:
             true_labels=base.true_labels.copy() if base.true_labels is not None else None,
             is_noisy=base.is_noisy.copy() if base.is_noisy is not None else None,
             embeddings=embeddings,
+            knn_cache=self._knn_cache,
             meta=copy.deepcopy(base.meta),
         )
         art.validate("loaded")
@@ -125,6 +128,7 @@ class AGNewsProvider:
     def __init__(self, dataset_cfg: Dict[str, Any]) -> None:
         self.dataset_cfg = dict(dataset_cfg)
         self._base_artifact: Optional[DatasetArtifact] = None
+        self._knn_cache: Dict[str, Any] = {}
 
     def _get_base(self) -> DatasetArtifact:
         if self._base_artifact is None:
@@ -152,6 +156,7 @@ class AGNewsProvider:
                         cache_path=_content_cache_path(base, backbone, cache_dir, fit_scope="fit=train"),
                         fit_mask=base.train_mask,
                         model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")),
+                        batch_size=int(self.dataset_cfg.get(f"backbone_{role}_batch_size", 256)),
                     )
                 else:
                     base.embeddings[backbone] = extract_text_embeddings(
@@ -159,6 +164,7 @@ class AGNewsProvider:
                         backbone,
                         cache_path=_content_cache_path(base, backbone, cache_dir),
                         model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")),
+                        batch_size=int(self.dataset_cfg.get(f"backbone_{role}_batch_size", 256)),
                     )
             embeddings[role] = base.embeddings[backbone]
 
@@ -174,6 +180,7 @@ class AGNewsProvider:
             true_labels=base.true_labels.copy() if base.true_labels is not None else None,
             is_noisy=base.is_noisy.copy() if base.is_noisy is not None else None,
             embeddings=embeddings,
+            knn_cache=self._knn_cache,
             meta=copy.deepcopy(base.meta),
         )
         art.validate("loaded")
@@ -186,6 +193,7 @@ class _CIFARBaseMixin:
         self.data_root = Path(data_root)
         self._images: Optional[np.ndarray] = None
         self._emb_cache: Dict[str, np.ndarray] = {}
+        self._knn_cache: Dict[str, Any] = {}
 
     def _get_images(self) -> np.ndarray:
         if self._images is None:
@@ -239,6 +247,7 @@ class CIFAR10Provider(_CIFARBaseMixin):
             given_labels=base.given_labels.copy(),
             true_labels=base.true_labels.copy() if base.true_labels is not None else None,
             is_noisy=base.is_noisy.copy() if base.is_noisy is not None else None,
+            knn_cache=self._knn_cache,
             meta=copy.deepcopy(base.meta),
         )
         # Share cache prefix with cifar10 so CIFAR-10 and CIFAR-10N reuse identical features.
@@ -279,6 +288,7 @@ class CIFAR10NProvider(_CIFARBaseMixin):
         label_type = str(cell.get("label_type", "aggre_label"))
         art = load_cifar10(root=self.data_root, label_type=label_type)
         art.meta["data_seed"] = int(self.dataset_cfg.get("data_seed", 42))
+        art.knn_cache = self._knn_cache
         tmp_for_cache = DatasetArtifact(
             dataset_name="cifar10",
             modality=art.modality,

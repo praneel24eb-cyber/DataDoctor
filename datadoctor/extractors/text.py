@@ -1,5 +1,6 @@
 from pathlib import Path
 import hashlib
+import logging
 from typing import List, Optional, Union
 import numpy as np
 import torch
@@ -105,14 +106,20 @@ def extract_text_embeddings(
     model_name = TEXT_BACKBONES[backbone_id]["model_name"]
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
+    from datadoctor.extractors.runtime import configure_cpu_threads
+    configure_cpu_threads(device)
+    if str(device).startswith("cpu"):
+        batch_size = min(batch_size, 32)
 
     tokenizer = AutoTokenizer.from_pretrained(model_name, revision=model_revision)
     model = AutoModel.from_pretrained(model_name, revision=model_revision).to(device)
     model.eval()
 
     all_embs = []
+    n_batches = (len(texts) + batch_size - 1) // batch_size
+    report_every = max(1, n_batches // 20)
     with torch.no_grad():
-        for i in range(0, len(texts), batch_size):
+        for batch_no, i in enumerate(range(0, len(texts), batch_size), start=1):
             batch_texts = texts[i : i + batch_size]
             encoded = tokenizer(
                 batch_texts,
@@ -125,6 +132,8 @@ def extract_text_embeddings(
             pooled = _mean_pooling(out, encoded["attention_mask"])
             normalized = F.normalize(pooled, p=2, dim=1)
             all_embs.append(normalized.cpu().numpy().astype(np.float32))
+            if batch_no == 1 or batch_no % report_every == 0 or batch_no == n_batches:
+                logging.getLogger(__name__).info("%s embedding extraction: batch %d/%d", backbone_id, batch_no, n_batches)
 
     emb = np.concatenate(all_embs, axis=0)
     if resolved_cache is not None:

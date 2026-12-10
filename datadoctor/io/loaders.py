@@ -21,20 +21,39 @@ def load_ag_news(
     - 7,600 test samples (untouched)
     - C = 4 classes: World, Sports, Business, Sci/Tech
     """
-    from datasets import DownloadConfig, load_dataset
+    from datasets import Dataset, DownloadConfig, load_dataset
 
     # Prefer an existing local copy.  Besides avoiding needless Hub requests,
     # this makes repeated benchmark runs reproducible in restricted/offline
     # environments.  On a first run we retain the standard download behavior.
     cache_path = str(cache_dir) if cache_dir else None
-    try:
-        ds = load_dataset(
-            "fancyzhx/ag_news",
-            cache_dir=cache_path,
-            download_config=DownloadConfig(cache_dir=cache_path, local_files_only=True),
-        )
-    except (FileNotFoundError, ConnectionError, OSError):
-        ds = load_dataset("fancyzhx/ag_news", cache_dir=cache_path)
+    # Loading through datasets.load_dataset takes a builder lock even when the
+    # prepared Arrow files already exist. A stale lock on shared Windows HF
+    # caches can block indefinitely, so use the immutable prepared Arrow splits
+    # directly when they are present.
+    if cache_dir is not None:
+        dataset_cache_root = Path(cache_dir)
+    else:
+        from datasets.config import HF_DATASETS_CACHE
+        dataset_cache_root = Path(HF_DATASETS_CACHE)
+    prepared = sorted(
+        dataset_cache_root.glob("fancyzhx___ag_news/default/*/*/ag_news-*.arrow"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    train_arrow = next((p for p in prepared if p.name == "ag_news-train.arrow"), None)
+    test_arrow = next((p for p in prepared if p.name == "ag_news-test.arrow"), None)
+    if train_arrow and test_arrow:
+        ds = {"train": Dataset.from_file(str(train_arrow)), "test": Dataset.from_file(str(test_arrow))}
+    else:
+        try:
+            ds = load_dataset(
+                "fancyzhx/ag_news",
+                cache_dir=cache_path,
+                download_config=DownloadConfig(cache_dir=cache_path, local_files_only=True),
+            )
+        except (FileNotFoundError, ConnectionError, OSError):
+            ds = load_dataset("fancyzhx/ag_news", cache_dir=cache_path)
     train_split = ds["train"]
     test_split = ds["test"]
 

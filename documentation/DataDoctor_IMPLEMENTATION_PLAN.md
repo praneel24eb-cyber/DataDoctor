@@ -368,7 +368,7 @@ Before step 1, add a hygiene scan of clean AG News and CIFAR-10 and save `report
 
 **Accept:** `reports/full/stats/summary.csv` covers all 210 cells. Every figure in WP5 exists for real data. `run_manifest.json` files are present.
 
-**Execution status (2026-12-09):** the offline smoke grid, aggregate, figures, and mock LLM path have been run. The real run was attempted for the first AG News cell but could not load the dataset because `huggingface.co` DNS/network access was unavailable in the execution environment. No synthetic output is being presented as real-data evidence; WP7 and the research definition of done remain open until the real datasets/backbones are available and the 210 cells finish.
+**Execution status (2026-12-10):** the full AG News grid completed (90/90 cells, 5,940 method rows); the mock LLM evaluation completed (1,578 planned calls); aggregation generated the statistics tables; and all configured WP5 figures were written. The full CIFAR-10 grid and CIFAR-10N real-noise grid are still pending; CIFAR-10 data download is underway. The research definition of done remains open until all 210 configured cells and their outputs are complete.
 
 ---
 

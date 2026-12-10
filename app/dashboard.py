@@ -44,7 +44,16 @@ def main() -> None:
         st.bar_chart(frame["given_label"].value_counts().sort_index())
     if "fused_score" in frame:
         st.subheader("Suspicion score distribution")
-        st.bar_chart(pd.cut(frame["fused_score"], bins=10, duplicates="drop").value_counts().sort_index())
+        scores = pd.to_numeric(frame["fused_score"], errors="coerce").dropna()
+        if not scores.empty:
+            score_bins = pd.cut(scores, bins=10, duplicates="drop", include_lowest=True)
+            histogram = (
+                pd.Series(score_bins.astype(str), name="score_bin")
+                .value_counts(sort=False)
+                .rename_axis("score_bin")
+                .reset_index(name="count")
+            )
+            st.bar_chart(histogram, x="score_bin", y="count")
     if "reference_pool_degraded" in frame and frame["reference_pool_degraded"].any():
         st.warning("LLM reference pool degraded: at least one class lacked a trusted verified medoid.")
     hygiene_frame = pd.DataFrame()
