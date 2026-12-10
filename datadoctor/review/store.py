@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -28,8 +29,16 @@ class ReviewStore:
               final_label INTEGER, reviewer TEXT, note TEXT, created_at TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS review_latest ON review_decisions(dataset_fingerprint, sample_id, decision_id)")
 
+    @contextmanager
     def _connect(self):
-        return sqlite3.connect(self.path)
+        # sqlite3's own context manager commits but never closes; an open handle
+        # keeps the file locked on Windows (run directories cannot be moved).
+        db = sqlite3.connect(self.path)
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
 
     def add(self, *, fingerprint: str, sample_id: int, sample_sha1: str, original_label: int,
             decision: str, suggested_label: int | None = None, suggestion_source: str | None = None,

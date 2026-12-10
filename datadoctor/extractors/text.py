@@ -35,6 +35,29 @@ def _mean_pooling(model_output, attention_mask: torch.Tensor) -> torch.Tensor:
     return sum_embeddings / sum_mask
 
 
+def text_cache_metadata(
+    texts: List[str],
+    backbone_id: str,
+    model_revision: str = "main",
+    fit_mask: Optional[np.ndarray] = None,
+) -> dict:
+    """Sidecar metadata that identifies a cached text-embedding matrix.
+
+    Shared by :func:`extract_text_embeddings` and the product service layer so
+    both read and write interchangeable cache files.
+    """
+    return {
+        "format_version": 2,
+        "content_sha1": hashlib.sha1("\n".join(map(str, texts)).encode("utf-8")).hexdigest(),
+        "backbone_id": backbone_id,
+        "model_id": TEXT_BACKBONES.get(backbone_id, {}).get("model_name", backbone_id),
+        "model_revision": model_revision,
+        "extractor_version": "2",
+        "max_length": 256 if backbone_id != "tfidf_svd384" else None,
+        "fit_mask_sha1": hashlib.sha1(np.asarray(fit_mask, dtype=bool).tobytes()).hexdigest() if fit_mask is not None else "all",
+    }
+
+
 def extract_text_embeddings(
     texts: List[str],
     backbone_id: str,
@@ -46,23 +69,14 @@ def extract_text_embeddings(
     cache_stats: Optional[dict] = None,
 ) -> np.ndarray:
     """Extracts L2-normalized dense text embeddings with disk cache support.
-    
+
     Backbones:
     - minilm_l6: sentence-transformers/all-MiniLM-L6-v2 (Backbone A)
     - bge_small: BAAI/bge-small-en-v1.5 (Backbone B)
     - tfidf_svd384: TF-IDF + TruncatedSVD (Backbone C, fit on train split when fit_mask is set)
     """
     resolved_cache: Optional[Path] = None
-    cache_metadata = {
-        "format_version": 2,
-        "content_sha1": hashlib.sha1("\n".join(map(str, texts)).encode("utf-8")).hexdigest(),
-        "backbone_id": backbone_id,
-        "model_id": TEXT_BACKBONES.get(backbone_id, {}).get("model_name", backbone_id),
-        "model_revision": model_revision,
-        "extractor_version": "2",
-        "max_length": 256 if backbone_id != "tfidf_svd384" else None,
-        "fit_mask_sha1": hashlib.sha1(np.asarray(fit_mask, dtype=bool).tobytes()).hexdigest() if fit_mask is not None else "all",
-    }
+    cache_metadata = text_cache_metadata(texts, backbone_id, model_revision=model_revision, fit_mask=fit_mask)
     if cache_path is not None:
         resolved_cache = Path(cache_path)
         if backbone_id == "tfidf_svd384" and fit_mask is not None and "fit=" not in resolved_cache.stem:

@@ -17,106 +17,90 @@ def info():
 
 @app.command()
 def audit(
-    dataset: str = typer.Argument("ag_news", help="Dataset name ('ag_news', 'cifar10') or path to CSV"),
-    subsample: Optional[int] = typer.Option(500, help="Subsample train size for fast audit"),
-    output: str = typer.Option("scores.parquet", help="Path to export scores dataframe"),
+    dataset: str = typer.Argument(..., help="Path to a labelled text file (CSV), or 'ag_news' for the benchmark dataset."),
+    text_col: str = typer.Option("text", help="Text column."),
+    label_col: str = typer.Option("label", help="Observed-label column."),
+    split_col: Optional[str] = typer.Option(None, help="Optional train/test split column. Without it every row is audited."),
+    id_col: Optional[str] = typer.Option(None, help="Optional id column, kept for traceability."),
+    true_label_col: Optional[str] = typer.Option(None, help="Clean-label column (benchmark mode only; ignored in real-use)."),
     mode: Literal["benchmark", "real-use"] = typer.Option(
-        "real-use", help="benchmark exposes latent labels for evaluation; real-use never exports them."
+        "real-use", help="benchmark exposes latent labels for evaluation; real-use never stores them."
     ),
-    run_judge: bool = typer.Option(False, help="Run capped text LLM review after routing."),
-    llm_provider: Literal["mock", "groq", "gemini"] = typer.Option("mock", help="LLM provider."),
+    max_rows: Optional[int] = typer.Option(None, help="Audit a stratified sample of at most this many rows (default: all rows)."),
+    llm_provider: Literal["none", "mock", "groq", "gemini"] = typer.Option("mock", help="LLM judge provider for routed samples."),
+    confirm_live: bool = typer.Option(False, help="Required to allow paid live LLM calls (groq/gemini)."),
     prompt_mode: Literal["blind", "anchored"] = typer.Option("blind", help="Blind is the benchmark default."),
     degraded_reference_policy: Literal["noref", "human_queue"] = typer.Option(
         "noref", help="Fallback policy when any class lacks a trusted medoid."
     ),
-    text_col: str = typer.Option("text", help="Text column for custom CSV input."),
-    label_col: str = typer.Option("label", help="Observed-label column for custom CSV input."),
-    split_col: Optional[str] = typer.Option(None, help="Optional train/test split column."),
-    true_label_col: Optional[str] = typer.Option(None, help="Optional clean-label column."),
+    router_mode: Literal["pairwise_v1v2", "spread3"] = typer.Option("pairwise_v1v2", help="Disagreement router."),
+    runs_dir: Optional[str] = typer.Option(None, help="Where run directories go (default: runs/ or DATADOCTOR_RUNS_DIR)."),
+    cache_dir: Optional[str] = typer.Option(None, help="Shared embedding cache (default: DATADOCTOR_CACHE_DIR or .cache/embeddings)."),
 ):
-    """Run a text audit with explicit benchmark/real-use data-leakage guardrails."""
-    console.print(f"[bold blue]Starting {mode} audit for {dataset}...[/bold blue]")
-    from datadoctor.io.loaders import load_ag_news, load_from_csv
-    from datadoctor.extractors.text import extract_text_embeddings
-    from datadoctor.detectors.oof_probe import compute_oof_probabilities
-    from datadoctor.detectors.v1_self_conf import compute_v1_scores
-    from datadoctor.detectors.v2_knn import compute_v2_scores
-    from datadoctor.detectors.v3_cross_probe import compute_v3_scores
-    from datadoctor.baselines.cleanlab_wrap import compute_cleanlab_scores
-    from datadoctor.baselines.deep_knn import compute_deep_knn_scores
-    from datadoctor.baselines.simifeat import compute_simifeat_scores
-    from datadoctor.fusion.rank_fusion import compute_rank_fusion
-    from datadoctor.router.rules import assign_route_buckets
-    from datadoctor.router.llm_judge import run_llm_judge
-    from datadoctor.hygiene.scanner import scan_dataset_hygiene
+    """Audit a labelled text dataset and write a run directory (runs/<run_id>/)."""
+    from datadoctor import service
 
-    if dataset == "ag_news":
-        artifact = load_ag_news(subsample_train=subsample)
-    elif Path(dataset).exists():
-        artifact = load_from_csv(dataset, text_col=text_col, label_col=label_col, split_col=split_col, true_label_col=true_label_col)
-    else:
-        console.print(f"[bold red]Unknown dataset: {dataset}[/bold red]")
+    settings = service.AuditSettings(
+        mode=mode,
+        llm_provider=llm_provider,
+        prompt_mode=prompt_mode,
+        degraded_reference_policy=degraded_reference_policy,
+        router_mode=router_mode,
+        max_rows=max_rows,
+    )
+
+    def _progress(stage: str, fraction: float, message: str) -> None:
+        console.print(f"[dim][{fraction:5.0%}][/dim] {message}")
+
+    console.print(f"[bold blue]Starting {mode} audit for {dataset}...[/bold blue]")
+    try:
+        if dataset == "ag_news" and not Path(dataset).exists():
+            from datadoctor.io.loaders import load_ag_news
+
+            settings.mode = "benchmark"
+            subsample = max_rows or 20000  # the standard AG News benchmark subsample
+            artifact = load_ag_news(subsample_train=subsample)
+            run_id = service.compute_run_id(
+                f"hf:fancyzhx/ag_news:subsample={subsample}:seed=42", service.ColumnMapping(), settings
+            )
+            result = service.run_audit_artifact(
+                artifact, settings, run_id=run_id, input_info={"file_name": "ag_news (Hugging Face)"},
+                runs_dir=runs_dir, cache_dir=cache_dir, cache_namespace="ag_news",
+                confirm_live=confirm_live, progress_cb=_progress,
+            )
+        elif Path(dataset).exists():
+            mapping = service.ColumnMapping(
+                text_col=text_col, label_col=label_col, split_col=split_col, id_col=id_col, true_label_col=true_label_col
+            )
+            result = service.run_audit(
+                dataset, mapping, settings, runs_dir=runs_dir, cache_dir=cache_dir,
+                confirm_live=confirm_live, progress_cb=_progress,
+            )
+        else:
+            console.print(f"[bold red]File not found: {dataset}[/bold red]")
+            raise typer.Exit(code=1)
+    except service.AuditError as exc:
+        console.print(f"[bold red]Cannot audit {dataset}:[/bold red] {exc}")
         raise typer.Exit(code=1)
 
-    # Feature extraction
-    console.print("Extracting Backbone A & B features...")
-    artifact.embeddings["A"] = extract_text_embeddings(artifact.raw_references, "minilm_l6")
-    artifact.embeddings["B"] = extract_text_embeddings(artifact.raw_references, "bge_small")
-
-    # OOF Probes
-    console.print("Fitting OOF Probes on train split...")
-    t_mask = artifact.train_mask
-    artifact.oof_probs["A"] = compute_oof_probabilities(
-        artifact.embeddings["A"][t_mask], artifact.given_labels[t_mask], len(artifact.class_names)
-    )
-    artifact.oof_probs["B"] = compute_oof_probabilities(
-        artifact.embeddings["B"][t_mask], artifact.given_labels[t_mask], len(artifact.class_names)
-    )
-
-    # Views
-    artifact.view_scores["v1"] = compute_v1_scores(artifact)
-    artifact.view_scores["v2"] = compute_v2_scores(artifact, "A")
-    artifact.view_scores["v2_B"] = compute_v2_scores(artifact, "B")
-    artifact.view_scores["v3"] = compute_v3_scores(artifact)
-    artifact.baseline_scores["loss_self_conf"] = artifact.view_scores["v1"].copy()
-    artifact.baseline_scores["cleanlab_cl"] = compute_cleanlab_scores(artifact.given_labels[t_mask], artifact.oof_probs["A"])
-    artifact.baseline_scores["deep_knn"] = compute_deep_knn_scores(artifact, "A")
-    artifact.baseline_scores["simifeat_r"] = compute_simifeat_scores(artifact, "A")
-
-    # Fusion & Routing
-    compute_rank_fusion(artifact)
-    assign_route_buckets(artifact)
-    if run_judge:
-        if artifact.modality != "text":
-            raise typer.BadParameter("The Phase 4 LLM judge is restricted to text datasets (AG News).")
-        effective_policy = degraded_reference_policy if mode == "real-use" else "noref"
-        run_llm_judge(
-            artifact,
-            provider=llm_provider,
-            prompt_mode=prompt_mode,
-            degraded_reference_policy=effective_policy,
-        )
-        judge_meta = artifact.meta.get("llm_judge", {})
-        if judge_meta.get("reference_pool_degraded"):
-            console.print(
-                "[bold yellow]WARNING: Reference pool degraded — one or more classes had no Tier-1/Tier-2 trusted medoid.[/bold yellow]"
-            )
-        console.print(f"LLM calls: {int((artifact.route_bucket == 'llm_judge').sum())} (hard capped at 2% by default)")
-
-    # Export
-    df = artifact.to_scores_dataframe()
-    if mode == "real-use":
-        # Latent clean labels and synthetic-noise indicators are benchmark-only;
-        # retaining them in a real audit export would encourage label leakage.
-        df = df.drop(columns=["true_label", "is_noisy"], errors="ignore")
-    else:
-        console.print("[yellow]Benchmark Mode: latent labels are exported only for offline evaluation.[/yellow]")
-    df.to_parquet(output)
-    console.print(f"[bold green]Saved {len(df)} ranked sample scores to {output}[/bold green]")
-    hygiene_report = scan_dataset_hygiene(artifact)
-    hygiene_path = Path(output).with_name(f"{Path(output).stem}_hygiene.csv")
-    hygiene_report.to_dataframe().to_csv(hygiene_path, index=False)
-    console.print(f"Saved {len(hygiene_report.to_dataframe())} hygiene issue rows to {hygiene_path}")
+    run = result.run
+    if result.reused:
+        console.print("[yellow]An identical audit already exists; reusing it.[/yellow]")
+    if run.get("mode") == "benchmark":
+        console.print("[yellow]Benchmark Mode: latent labels are stored only for offline evaluation.[/yellow]")
+    for warning in run.get("warnings", []):
+        console.print(f"[bold yellow]WARNING:[/bold yellow] {warning}")
+    table = Table(title=f"Audit {result.run_id}")
+    table.add_column("Route bucket", style="cyan")
+    table.add_column("Samples", style="magenta", justify="right")
+    for bucket, count in sorted(run.get("bucket_counts", {}).items()):
+        table.add_row(bucket, str(count))
+    console.print(table)
+    console.print(f"Estimated noise rate (estimate): {run['estimated_noise_rate']:.1%}")
+    usage = run.get("llm_judge", {}).get("usage")
+    if usage:
+        console.print(f"LLM calls: {usage['calls']} (+{usage['cache_hits']} cached) of {run['n_train']} audited samples")
+    console.print(f"[bold green]Run directory: {result.run_dir}[/bold green]")
 
 
 @app.command()

@@ -31,6 +31,9 @@ dependencies = [
     "huggingface-hub>=0.16.4,<2.0.0",
 ]
 
+[project.scripts]
+datadoctor = "datadoctor.cli:app"
+
 [project.optional-dependencies]
 baselines = [
     "cleanlab>=2.5.0"

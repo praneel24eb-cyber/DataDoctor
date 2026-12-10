@@ -11,3 +11,6 @@ __pycache__/
 reports/
 
 data/
+
+# DataDoctor audit run directories (DD2)
+runs/
