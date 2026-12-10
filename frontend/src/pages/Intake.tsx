@@ -299,8 +299,8 @@ export default function Intake() {
                   <select className={select} value={settings.llm_provider} onChange={(e) => { setSettings({ ...settings, llm_provider: e.target.value as S['SettingsIn']['llm_provider'] }); setConfirmLive(false) }}>
                     <option value="mock">Mock LLM (placeholder, offline)</option>
                     <option value="none">No LLM</option>
-                    <option value="groq">Groq (live, paid)</option>
-                    <option value="gemini">Gemini (live, paid)</option>
+                    <option value="groq">Groq (live, free plan, rate-limited)</option>
+                    <option value="gemini">Gemini (live)</option>
                   </select>
                 </label>
                 <label className="block text-xs text-muted">When the example pool is incomplete
@@ -324,9 +324,10 @@ export default function Intake() {
                   ) : (
                     <>
                       <p>{v.llm?.message ?? 'A live provider receives the text of the rows it judges.'}</p>
+                      {v.llm?.day_warning ? <p className="mt-2 font-medium text-human-text" data-testid="live-day-warning">{v.llm.day_warning}</p> : null}
                       <label className="mt-2 flex items-start gap-2">
                         <input type="checkbox" className="mt-1 accent-[#0B2A5B]" checked={confirmLive} onChange={(e) => setConfirmLive(e.target.checked)} />
-                        <span>I confirm: make up to {fmtInt(liveCalls)} live calls to {settings.llm_provider}. They cost real money.</span>
+                        <span>I confirm: send the text of up to {fmtInt(liveCalls)} rows to {settings.llm_provider} ({fmtInt(liveCalls)} live calls).</span>
                       </label>
                     </>
                   )}

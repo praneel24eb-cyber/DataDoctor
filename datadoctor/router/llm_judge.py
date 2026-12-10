@@ -228,7 +228,17 @@ def _extract_gemini_tokens(response: Any) -> Tuple[int, int]:
     return int(in_tok), int(out_tok)
 
 
-def _live_completion(provider: str, model_id: str, prompt: str, temperature: float = 0.0) -> Tuple[str, int, int]:
+def _live_completion(
+    provider: str,
+    model_id: str,
+    prompt: str,
+    temperature: float = 0.0,
+    *,
+    max_tokens: Optional[int] = None,
+    reasoning_effort: Optional[str] = None,
+) -> Tuple[str, int, int]:
+    """One live call. ``max_tokens`` / ``reasoning_effort`` are only sent when given (the product's guarded client
+    passes them; the research runner does not, so its requests are unchanged)."""
     if load_dotenv is not None:
         load_dotenv(override=False)
     if provider == "groq":
@@ -236,10 +246,16 @@ def _live_completion(provider: str, model_id: str, prompt: str, temperature: flo
             from groq import Groq
         except ImportError as exc:
             raise ImportError("Groq live runs require `pip install groq`.") from exc
+        extra: Dict[str, Any] = {}
+        if max_tokens is not None:
+            extra["max_completion_tokens"] = int(max_tokens)
+        if reasoning_effort is not None:
+            extra["reasoning_effort"] = reasoning_effort
         response = Groq(api_key=os.environ.get("GROQ_API_KEY")).chat.completions.create(
             model=model_id,
             messages=[{"role": "user", "content": prompt}],
             temperature=float(temperature),
+            **extra,
         )
         return (
             response.choices[0].message.content or "",
@@ -426,6 +442,13 @@ def plan_llm_judge(
     }
 
 
+def _not_judged_text(reason: str) -> str:
+    return {
+        "daily_limit": "Not judged (daily limit reached)",
+        "provider_unavailable": "Not judged (the provider kept refusing calls)",
+    }.get(reason, "Not judged (the live judge stopped)")
+
+
 def run_llm_judge(
     artifact: DatasetArtifact,
     provider: str = "mock",
@@ -439,6 +462,7 @@ def run_llm_judge(
     rate_limiter: Optional[TokenBucketRateLimiter] = None,
     prompt_template_override: Optional[str] = None,
     max_reference_classes: Optional[int] = None,
+    stop_exception: Optional[type] = None,
 ) -> DatasetArtifact:
     """Judge train-local routes, using blind (default), anchored, or reference-free prompts.
 
@@ -447,6 +471,10 @@ def run_llm_judge(
     medoids of the classes nearest to the sample (backbone-A cosine to each
     class medoid). The class list in the prompt is unchanged. ``None`` (the
     default, used by the research runner) keeps the full block.
+
+    ``stop_exception`` (product, live providers): an exception class (with a ``reason`` attribute) that the client raises
+    when it must stop, e.g. a daily quota is used up. The judge then stops calling, keeps every answer received so far
+    (they are already cached), and marks the remaining routed rows as not judged. ``None`` (the default) changes nothing.
     """
     if artifact.modality != "text" and not allow_vision_stretch:
         raise ValueError("LLM Judge in MVP is scoped strictly to text datasets (AG News).")
@@ -518,8 +546,18 @@ def run_llm_judge(
     total_input_tokens = 0
     total_output_tokens = 0
     parse_errors = 0
+    stopped_reason: Optional[str] = None
+    not_judged = 0
+    stop_exceptions = (stop_exception,) if stop_exception is not None else ()
+    unjudged_text = ""
 
     for index in np.flatnonzero(buckets == "llm_judge"):
+        if stopped_reason is not None:
+            if cache_db.get(str(hashes[index]), _references_for(int(index))[1], model_id, effective_prompt_mode,
+                            prompt_hash=prompt_hash) is None:
+                not_judged += 1
+                rationales[index] = unjudged_text
+                continue
         sample_references, sample_medoids_hash = _references_for(int(index))
         cached = cache_db.get(
             str(hashes[index]), sample_medoids_hash, model_id, effective_prompt_mode, prompt_hash=prompt_hash
@@ -532,14 +570,21 @@ def run_llm_judge(
                 given_label=artifact.class_names[int(labels[index])],
             )
             limiter.acquire()
-            if active_client is not None:
-                raw, input_tokens, output_tokens = call_with_retry(
-                    lambda p=prompt: active_client.complete(p, model_id=model_id)
-                )
-            else:
-                raw, input_tokens, output_tokens = call_with_retry(
-                    lambda p=prompt: _live_completion(provider, model_id, p, temperature=temperature)
-                )
+            try:
+                if active_client is not None:
+                    raw, input_tokens, output_tokens = call_with_retry(
+                        lambda p=prompt: active_client.complete(p, model_id=model_id)
+                    )
+                else:
+                    raw, input_tokens, output_tokens = call_with_retry(
+                        lambda p=prompt: _live_completion(provider, model_id, p, temperature=temperature)
+                    )
+            except stop_exceptions as stop:  # the provider cannot take more calls right now
+                stopped_reason = str(getattr(stop, "reason", "stopped"))
+                unjudged_text = _not_judged_text(stopped_reason)
+                not_judged += 1
+                rationales[index] = unjudged_text
+                continue
             calls += 1
             total_input_tokens += int(input_tokens)
             total_output_tokens += int(output_tokens)
@@ -597,6 +642,9 @@ def run_llm_judge(
             "virtual_cost_usd": float(virtual_cost),
         },
     }
+    if stopped_reason is not None:
+        artifact.meta["llm_judge"]["stopped_reason"] = stopped_reason
+        artifact.meta["llm_judge"]["not_judged"] = int(not_judged)
     if limit_refs:
         artifact.meta["llm_judge"]["reference_classes_per_prompt"] = int(max_reference_classes)
     return artifact

@@ -30,7 +30,7 @@ function LivePanel({ ds, prebuilt }: { ds: string; prebuilt: boolean }) {
     <Card>
       <SectionTitle>Run the LLM judge live (optional)</SectionTitle>
       <p className="mb-3 text-sm text-muted">
-        The demo uses an offline placeholder. A live provider sends the routed rows' text to that provider's service and costs real money. Nothing is sent without your confirmation.
+        The demo uses an offline placeholder. A live provider receives the text of the routed rows. Groq is free on its free plan but rate-limited (the run waits out per-minute limits and stops cleanly at the daily one; a re-run continues from saved answers). Nothing is sent without your confirmation.
       </p>
       <label className="block text-xs text-muted">
         Provider
@@ -66,12 +66,13 @@ function LivePanel({ ds, prebuilt }: { ds: string; prebuilt: boolean }) {
           ) : (
             <>
               <p>{plan.data.message}</p>
+              {plan.data.day_warning ? <div className="mt-2"><Callout tone="warn">{plan.data.day_warning}</Callout></div> : null}
               {plan.data.available ? (
                 <>
                   <label className="mt-3 flex items-start gap-2">
                     <input type="checkbox" className="mt-1 accent-[#0B2A5B]" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
                     <span>
-                      I confirm: make up to {fmtInt(plan.data.planned_calls)} live calls to {provider} (estimated cost {fmtUsd(plan.data.estimated_virtual_cost_usd)}).
+                      I confirm: send the text of up to {fmtInt(plan.data.planned_calls)} rows to {provider} ({fmtInt(plan.data.planned_calls)} live calls).
                     </span>
                   </label>
                   <Button

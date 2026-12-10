@@ -1640,10 +1640,18 @@ export interface components {
         LLMPreRun: {
             /** Available */
             available: boolean;
+            /** Day Warning */
+            day_warning?: string | null;
+            /** Days Needed */
+            days_needed?: number | null;
+            /** Est Total Tokens */
+            est_total_tokens?: number | null;
             /** Estimated Minutes At Most */
             estimated_minutes_at_most?: number | null;
             /** Estimated Virtual Cost Usd At Most */
             estimated_virtual_cost_usd_at_most?: number | null;
+            /** Fits In One Day */
+            fits_in_one_day?: boolean | null;
             /** Live */
             live: boolean;
             /** Max Calls */
@@ -1656,6 +1664,10 @@ export interface components {
             provider: string;
             /** Reason */
             reason: string;
+            /** Requests Per Day */
+            requests_per_day?: number | null;
+            /** Tokens Per Day */
+            tokens_per_day?: number | null;
         };
         /** LLMUsage */
         LLMUsage: {
@@ -1695,10 +1707,18 @@ export interface components {
             budget_cap_fraction: number;
             /** Cached */
             cached: number;
+            /** Day Warning */
+            day_warning?: string | null;
+            /** Days Needed */
+            days_needed?: number | null;
+            /** Est Total Tokens */
+            est_total_tokens?: number | null;
             /** Estimated Seconds */
             estimated_seconds: number;
             /** Estimated Virtual Cost Usd */
             estimated_virtual_cost_usd: number;
+            /** Fits In One Day */
+            fits_in_one_day?: boolean | null;
             /** Judged */
             judged: number;
             /** Max Rpm */
@@ -1715,12 +1735,16 @@ export interface components {
             provider: string;
             /** Reason */
             reason: string;
+            /** Requests Per Day */
+            requests_per_day?: number | null;
             /** Routed */
             routed: number;
             /** Routed To Human Queue */
             routed_to_human_queue: boolean;
             /** Run Id */
             run_id: string;
+            /** Tokens Per Day */
+            tokens_per_day?: number | null;
         };
         /** LiveRunIn */
         LiveRunIn: {

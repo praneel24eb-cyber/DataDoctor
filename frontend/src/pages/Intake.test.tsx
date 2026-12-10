@@ -46,7 +46,7 @@ describe('Intake: the live-call confirmation', () => {
 
   it('shows the confirmation with the real number when the file is auditable', async () => {
     await openWithLiveGroq({ can_audit: true, llm: { max_calls: 12, message: 'At most 12 live groq calls.' } })
-    await screen.findByRole('checkbox', { name: /I confirm: make up to 12 live calls to groq/ })
+    await screen.findByRole('checkbox', { name: /I confirm: send the text of up to 12 rows to groq/ })
   })
 
   it('treats a zero or missing cap as nothing to confirm, never as a dash', async () => {
@@ -125,5 +125,19 @@ describe('Intake: modes, label variants and files that cannot be audited', () =>
     expect(result).toHaveTextContent(/not label-error detection/i)
     expect(result).toHaveTextContent('District_210')
     expect(result).toHaveTextContent(/Constant columns.*year/)
+  })
+})
+
+describe('Intake: live Groq wording', () => {
+  it('describes the free plan, keeps the confirmation with the real N, and warns when the run will not fit in a day', async () => {
+    await openWithLiveGroq({
+      can_audit: true,
+      llm: { max_calls: 400, message: "Groq (live). Free on Groq's free plan; rate-limited. Sends the text of up to 400 row(s) to Groq.", day_warning: 'This run will not fit in one day on the free plan.' },
+    })
+    const box = await screen.findByTestId('live-confirm')
+    await waitFor(() => expect(box).toHaveTextContent(/Free on Groq's free plan; rate-limited/))
+    expect(screen.getByTestId('live-day-warning')).toHaveTextContent(/will not fit in one day/)
+    expect(screen.getByRole('checkbox', { name: /I confirm: send the text of up to 400 rows to groq/ })).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/real money|\(live, paid\)/)
   })
 })

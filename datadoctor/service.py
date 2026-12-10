@@ -69,6 +69,7 @@ DEFAULT_EMBED_ROWS_PER_S = {
 }
 MODEL_LOAD_S = 10.0
 LIVE_LLM_PROVIDERS = frozenset({"groq", "gemini"})
+NOT_JUDGED_PREFIX = "Not judged"  # rationale of a routed row the live judge could not reach (limit hit)
 LLM_PROVIDERS = frozenset({"none", "mock"}) | LIVE_LLM_PROVIDERS
 
 # Every stage reported through ``progress_cb``, in pipeline order.
@@ -903,7 +904,7 @@ def _scores_frame(artifact: DatasetArtifact, view: ScoringView, settings: AuditS
     llm_conf = np.asarray(sc.llm_confidence if sc.llm_confidence is not None else np.zeros(n), dtype=np.float32)
     llm_rat = list(sc.llm_rationale) if sc.llm_rationale is not None else [""] * n
     llm_called = (np.asarray(sc.route_bucket) == "llm_judge") & (llm_provider != "none") & np.array(
-        [bool(r) or lbl >= 0 for r, lbl in zip(llm_rat, llm_label)], dtype=bool
+        [(bool(r) and not str(r).startswith(NOT_JUDGED_PREFIX)) or lbl >= 0 for r, lbl in zip(llm_rat, llm_label)], dtype=bool
     )
     llm_source = np.where(llm_called, "live" if llm_provider in LIVE_LLM_PROVIDERS else "mock", "none").astype(object)
     llm_full = np.where(llm_label >= 0, cmap[np.clip(llm_label, 0, None)], -1)
@@ -1098,7 +1099,11 @@ def _prepare_run_dir(runs_dir: Path, run_id: str) -> tuple[Path, Path]:
 
 def _finalise_run_dir(staging: Path, final_dir: Path) -> None:
     if final_dir.exists():
-        # Only an incomplete earlier attempt can be here: complete runs are reused, never rebuilt.
+        # An incomplete earlier attempt, or a live run that stopped at a daily limit and is being completed:
+        # reviewer decisions already recorded must survive the rebuild.
+        old_reviews = final_dir / "review.sqlite"
+        if old_reviews.exists():  # same data, so the same fingerprint: the history is valid for the rebuilt run
+            shutil.copy2(old_reviews, staging / "review.sqlite")
         shutil.rmtree(final_dir)
     os.replace(staging, final_dir)
 
@@ -1152,8 +1157,13 @@ def run_audit(
     runs_root = Path(runs_dir) if runs_dir is not None else default_runs_dir()
     if run_is_complete(runs_root / run_id):
         run = json.loads((runs_root / run_id / "run.json").read_text(encoding="utf-8"))
-        progress("write", 1.0, "Identical audit already exists; reusing it.")
-        return AuditResult(run_id=run_id, run_dir=runs_root / run_id, reused=True, run=run)
+        if (run.get("llm_judge") or {}).get("not_judged"):
+            # A live run that stopped at a daily limit: run it again; saved answers come from the cache, so it only
+            # makes the calls that are still missing.
+            progress("parse", 0.0, "The earlier live run did not judge every routed row; continuing from the saved answers.")
+        else:
+            progress("write", 1.0, "Identical audit already exists; reusing it.")
+            return AuditResult(run_id=run_id, run_dir=runs_root / run_id, reused=True, run=run)
 
     timings: Dict[str, float] = {}
     artifact = _stage(progress, timings, "parse", lambda: load_dataset(inspection, mapping, settings), "Parsing input")
@@ -1230,8 +1240,8 @@ def run_audit_artifact(
             raise AuditError(status["reason"])
         if not confirm_live:
             raise AuditError(
-                f"The {settings.llm_provider} provider makes paid live LLM calls; pass confirm_live=True "
-                "(CLI: --confirm-live) to allow them, or use the 'mock' provider."
+                f"The {settings.llm_provider} provider makes live LLM calls and sends the text of the routed rows to it; "
+                "pass confirm_live=True (CLI: --confirm-live) to allow them, or use the 'mock' provider."
             )
         _load_provider_key(settings.llm_provider)
     progress = progress_cb or _noop_progress
@@ -1353,6 +1363,7 @@ def run_audit_artifact(
             warnings.append(llm_disabled_reason)
             llm_provider = "none"
         llm_routing: Optional[Dict[str, Any]] = None
+        live_client = None
         if n_classes <= LLM_MAX_CLASSES:
             from datadoctor.router.llm_judge import plan_llm_judge, run_llm_judge
             from datadoctor.router.sqlite_cache import LLMCacheDB
@@ -1395,6 +1406,23 @@ def run_audit_artifact(
                     f": {plan['planned_calls']} calls planned after {plan['cached']} cache hits, "
                     f"rate limit {plan['max_rpm']:g} per minute"
                 )
+            judge_kwargs: Dict[str, Any] = {}
+            if llm_provider == "groq":
+                from datadoctor.router import live_guard
+                from datadoctor.router import llm_judge as _judge_module
+                from datadoctor.router.llm_config import TokenBucketRateLimiter, load_llm_config
+
+                pcfg = load_llm_config().get("providers", {}).get("groq", {})
+                live_client = live_guard.GuardedLiveClient(
+                    "groq",
+                    lambda *a, **k: _judge_module._live_completion(*a, **k),  # looked up per call (tests replace it)
+                    limits=pcfg.get("limits"),
+                    planned_calls=int(plan["planned_calls"]),
+                    progress=_sub_progress(progress, "llm"),
+                    temperature=float(pcfg.get("temperature", 0.0)),
+                )
+                # The guarded client does its own request and token throttling.
+                judge_kwargs = {"client": live_client, "rate_limiter": TokenBucketRateLimiter(0), "stop_exception": live_guard.LiveJudgeStopped}
             _stage(
                 progress,
                 timings,
@@ -1406,9 +1434,21 @@ def run_audit_artifact(
                     degraded_reference_policy=policy,
                     cache_db=cache_db,
                     max_reference_classes=LLM_REFERENCE_CLASSES,
+                    **judge_kwargs,
                 ),
                 llm_message,
             )
+            if live_client is not None:
+                sc.meta.setdefault("llm_judge", {})["live"] = live_client.stats.summary()
+            stopped = sc.meta.get("llm_judge", {}).get("stopped_reason")
+            if stopped:
+                n_unjudged = int(sc.meta["llm_judge"].get("not_judged", 0))
+                warnings.append(
+                    f"{n_unjudged} routed row(s) were not judged: "
+                    + ("the free plan's daily limit was reached. " if stopped == "daily_limit" else "the provider kept refusing calls. ")
+                    + "They are marked 'not judged' and stay in the review queue. Answers already received are saved; "
+                    "run the live judge again later and it continues from them."
+                )
             if sc.meta.get("llm_judge", {}).get("reference_pool_degraded"):
                 warnings.append("LLM reference pool degraded: at least one class had no trusted reference example.")
             if sc.meta.get("llm_judge", {}).get("reference_classes_per_prompt"):
@@ -1882,6 +1922,12 @@ class LLMPlan:
     estimated_virtual_cost_usd: float
     routed_to_human_queue: bool
     message: str
+    est_total_tokens: Optional[int] = None
+    tokens_per_day: Optional[int] = None
+    requests_per_day: Optional[int] = None
+    fits_in_one_day: Optional[bool] = None
+    days_needed: Optional[int] = None
+    day_warning: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -1934,11 +1980,28 @@ def plan_live_llm(run_dir: str | Path, provider: str, *, llm_cache_path: Optiona
             f"Rate limit {max_rpm:g} per minute: about {seconds / 60:.1f} min. "
             f"Rough virtual cost ${cost:.4f}."
         )
+    extra: Dict[str, Any] = {}
+    if provider == "groq" and planned:
+        from datadoctor.router.live_guard import live_plan_numbers
+
+        texts = data.scores["text"].astype(str)
+        nums = live_plan_numbers("groq", int(planned), len(run.get("class_names") or []), float(texts.str.len().mean()), pcfg.get("limits"))
+        seconds = max(seconds, nums["est_seconds"])  # the token limit can bind before the request limit
+        extra = {k: nums[k] for k in ("est_total_tokens", "tokens_per_day", "requests_per_day", "fits_in_one_day", "days_needed")}
+        extra["day_warning"] = nums["warning"]
+        message = (
+            f"{judged} of {n_scored} scored rows are routed to the LLM judge (cap {cap * 100:g}%). {cached} are already saved for "
+            f"{model_id}, so {planned} live call(s) are planned, sending the text of {planned} row(s) to Groq. "
+            f"Free on Groq's free plan, rate-limited: about {nums['est_minutes']:g} min and roughly {nums['est_total_tokens']:,} tokens "
+            f"(estimate) against {nums['tokens_per_day']:,} per day."
+        )
+        if nums["warning"]:
+            message += " " + nums["warning"]
     if not status["available"]:
         message = f"{status['reason']} {message}"
     return LLMPlan(run["run_id"], provider, bool(status["available"]), status["reason"], model_id, max_rpm, n_scored, cap,
                    int(routing.get("routed", len(keys))), judged, int(cached), int(planned), round(seconds, 1), round(cost, 6),
-                   bool(routing.get("routed_to_human_queue")), message)
+                   bool(routing.get("routed_to_human_queue")), message, **extra)
 
 
 def run_live_llm(

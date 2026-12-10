@@ -47,7 +47,7 @@ def fake_live(monkeypatch):
     """A live provider that is 'configured' (fake key, SDK present) but answers locally."""
     calls = {"completions": 0, "acquire": 0}
 
-    def completion(provider, model_id, prompt, temperature=0.0):
+    def completion(provider, model_id, prompt, temperature=0.0, **kwargs):
         calls["completions"] += 1
         return json.dumps({"label": "y", "confidence": 0.9, "rationale": "Fake live judgement."}), 120, 30
 
@@ -114,7 +114,7 @@ def test_audit_records_routing_keys_and_plan_counts_them(dataset, dirs, fake_ext
     plan = service.plan_live_llm(result.run_dir, "groq", llm_cache_path=dirs["llm_cache_path"])
     assert not plan.available and "GROQ_API_KEY" in plan.message  # planning still works without a key
     assert plan.routed == plan.judged == len(routed) and plan.cached == 0 and plan.planned_calls == len(routed)
-    assert plan.max_rpm == 28 and plan.estimated_seconds == pytest.approx(60 * len(routed) / 28, abs=0.1)
+    assert plan.max_rpm == 28 and plan.estimated_seconds >= 60 * len(routed) / 28 - 0.1  # the free plan's token limit can make it longer
     assert plan.budget_cap_fraction == 0.02 and plan.n_scored == result.run["n_scored"]
 
 

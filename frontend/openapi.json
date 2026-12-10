@@ -1465,6 +1465,39 @@
             "title": "Available",
             "type": "boolean"
           },
+          "day_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Warning"
+          },
+          "days_needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Needed"
+          },
+          "est_total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Est Total Tokens"
+          },
           "estimated_minutes_at_most": {
             "anyOf": [
               {
@@ -1486,6 +1519,17 @@
               }
             ],
             "title": "Estimated Virtual Cost Usd At Most"
+          },
+          "fits_in_one_day": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fits In One Day"
           },
           "live": {
             "title": "Live",
@@ -1517,6 +1561,28 @@
           "reason": {
             "title": "Reason",
             "type": "string"
+          },
+          "requests_per_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests Per Day"
+          },
+          "tokens_per_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Per Day"
           }
         },
         "required": [
@@ -1640,6 +1706,39 @@
             "title": "Cached",
             "type": "integer"
           },
+          "day_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Warning"
+          },
+          "days_needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days Needed"
+          },
+          "est_total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Est Total Tokens"
+          },
           "estimated_seconds": {
             "title": "Estimated Seconds",
             "type": "number"
@@ -1647,6 +1746,17 @@
           "estimated_virtual_cost_usd": {
             "title": "Estimated Virtual Cost Usd",
             "type": "number"
+          },
+          "fits_in_one_day": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fits In One Day"
           },
           "judged": {
             "title": "Judged",
@@ -1687,6 +1797,17 @@
             "title": "Reason",
             "type": "string"
           },
+          "requests_per_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests Per Day"
+          },
           "routed": {
             "title": "Routed",
             "type": "integer"
@@ -1698,6 +1819,17 @@
           "run_id": {
             "title": "Run Id",
             "type": "string"
+          },
+          "tokens_per_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Per Day"
           }
         },
         "required": [

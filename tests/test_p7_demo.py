@@ -129,7 +129,7 @@ def test_verify_replays_live_answers_from_the_cache_and_never_calls_out(tmp_path
     """Build with a (fake) live provider, then verify with the live function made to explode: only the cache may answer."""
     calls: List[str] = []
 
-    def fake_live(provider, model_id, prompt, temperature=0.0):
+    def fake_live(provider, model_id, prompt, temperature=0.0, **kwargs):
         calls.append(provider)
         return json.dumps({"label": "finance", "confidence": 0.9, "rationale": "fake"}), 10, 5
 

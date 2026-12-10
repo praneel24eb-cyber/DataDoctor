@@ -172,6 +172,13 @@ class LLMPreRun(BaseModel):
     max_rpm: Optional[float] = None
     estimated_minutes_at_most: Optional[float] = None
     estimated_virtual_cost_usd_at_most: Optional[float] = None
+    # Free-plan view (Groq): estimated tokens against the daily allowance, and whether one day is enough.
+    est_total_tokens: Optional[int] = None
+    tokens_per_day: Optional[int] = None
+    requests_per_day: Optional[int] = None
+    fits_in_one_day: Optional[bool] = None
+    days_needed: Optional[int] = None
+    day_warning: Optional[str] = None
     message: str
 
 
@@ -235,6 +242,12 @@ class LivePlanOut(BaseModel):
     estimated_seconds: float
     estimated_virtual_cost_usd: float
     routed_to_human_queue: bool
+    est_total_tokens: Optional[int] = None
+    tokens_per_day: Optional[int] = None
+    requests_per_day: Optional[int] = None
+    fits_in_one_day: Optional[bool] = None
+    days_needed: Optional[int] = None
+    day_warning: Optional[str] = None
     message: str
 
 

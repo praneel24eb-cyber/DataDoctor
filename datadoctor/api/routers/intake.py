@@ -143,9 +143,10 @@ def _settings(s: SettingsIn) -> service.AuditSettings:
     return settings
 
 
-def _llm_pre_run(settings: service.AuditSettings, n_rows: int) -> LLMPreRun:
+def _llm_pre_run(settings: service.AuditSettings, n_rows: int, n_classes: int = 0, avg_text_chars: float = 200.0) -> LLMPreRun:
     status = service.llm_provider_status(settings.llm_provider)
     live = settings.llm_provider in service.LIVE_LLM_PROVIDERS
+    extra: Dict[str, Any] = {}
     max_calls = int(math.ceil(settings.budget_cap_fraction * n_rows)) if settings.llm_provider != "none" else 0
     rpm = float(status["max_rpm"]) if status.get("max_rpm") else None
     minutes = round(max_calls / rpm, 1) if live and rpm else None
@@ -162,13 +163,27 @@ def _llm_pre_run(settings: service.AuditSettings, n_rows: int) -> LLMPreRun:
         message = "Mock LLM: offline placeholder rationales, always labelled 'Mock LLM (placeholder)'."
     elif not status["available"]:
         message = status["reason"]
+    elif settings.llm_provider == "groq":
+        from datadoctor.router.live_guard import live_plan_numbers
+
+        nums = live_plan_numbers("groq", max_calls, n_classes or 3, avg_text_chars)
+        extra = {"est_total_tokens": nums["est_total_tokens"], "tokens_per_day": nums["tokens_per_day"],
+                 "requests_per_day": nums["requests_per_day"], "fits_in_one_day": nums["fits_in_one_day"],
+                 "days_needed": nums["days_needed"], "day_warning": nums["warning"]}
+        minutes = nums["est_minutes"]
+        message = (f"Groq (live). Free on Groq's free plan; rate-limited. Sends the text of up to {max_calls} row(s) "
+                   f"({settings.budget_cap_fraction * 100:g}% of {n_rows}) to Groq, fewer if answers are already saved. "
+                   f"Estimate: about {minutes:g} min and {nums['est_total_tokens']:,} tokens, against {nums['tokens_per_day']:,} tokens per day. "
+                   "The run never makes more calls than this.")
+        if nums["warning"]:
+            message += " " + nums["warning"]
     else:
-        message = (f"At most {max_calls} live {settings.llm_provider} calls ({settings.budget_cap_fraction * 100:g}% of "
-                   f"{n_rows} rows), fewer if cached. Rate limit {rpm:g} per minute: at most about {minutes} min. "
-                   f"Rough virtual cost at most ${cost:.4f}. The run never makes more calls than this.")
+        message = (f"{settings.llm_provider.capitalize()} (live). Sends the text of up to {max_calls} row(s) "
+                   f"({settings.budget_cap_fraction * 100:g}% of {n_rows}) to {settings.llm_provider}, fewer if cached. "
+                   f"Rate limit {rpm:g} per minute: at most about {minutes} min. The run never makes more calls than this.")
     return LLMPreRun(provider=settings.llm_provider, live=live, available=bool(status["available"]), reason=status["reason"],
                      max_calls=max_calls, max_rpm=rpm, estimated_minutes_at_most=minutes, estimated_virtual_cost_usd_at_most=cost,
-                     message=message)
+                     message=message, **extra)
 
 
 @router.post("/datasets/{dataset_id}/validate", response_model=ValidateOut)
@@ -186,7 +201,9 @@ def validate(dataset_id: str, body: ValidateIn, request: Request) -> ValidateOut
     if report.can_audit_labels:
         plan = json_safe(service.plan_audit(insp, mapping, settings, cache_dir=request.app.state.cache_dir,
                                             runs_dir=request.app.state.runs_dir).to_dict())
-        llm = _llm_pre_run(settings, int(min(report.rows_kept, settings.max_rows or report.rows_kept)))
+        text_name = mapping.effective_text_col
+        avg_chars = float(insp.dataframe[text_name].astype(str).str.len().mean()) if text_name in insp.dataframe.columns else 200.0
+        llm = _llm_pre_run(settings, int(min(report.rows_kept, settings.max_rows or report.rows_kept)), int(report.n_classes), avg_chars)
         run_id = service.compute_run_id(insp.sha256, mapping, settings)
         existing = service.run_is_complete(request.app.state.runs_dir / run_id)
     balance = [{"label": k, "count": int(v)} for k, v in sorted(report.class_counts.items(), key=lambda kv: -kv[1])]
