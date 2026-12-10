@@ -135,7 +135,7 @@ def _settings(s: SettingsIn) -> service.AuditSettings:
     try:
         settings = service.settings_for_profile(
             s.profile, mode=s.mode, llm_provider=s.llm_provider, degraded_reference_policy=s.degraded_reference_policy,
-            budget_cap_fraction=s.budget_cap_fraction, max_rows=max_rows,
+            budget_cap_fraction=s.budget_cap_fraction, max_rows=max_rows, llm_selection=s.llm_selection,
         )
         settings.validate()
     except service.AuditError as exc:

@@ -153,6 +153,8 @@ class SettingsIn(BaseModel):
     llm_provider: Literal["none", "mock", "groq", "gemini"] = "mock"
     degraded_reference_policy: Literal["noref", "human_queue"] = "noref"
     budget_cap_fraction: float = Field(0.02, ge=0.0, le=0.2)
+    # Which rows the LLM sees: "top_b" fills the budget with the most suspicious human-queue rows; "disagreement" is the research rule.
+    llm_selection: Literal["top_b", "disagreement"] = "top_b"
     quick: bool = False
     max_rows: Optional[int] = Field(None, ge=20)
 
@@ -223,7 +225,21 @@ class JobOut(BaseModel):
     reused: bool = False
     cache_stats: Dict[str, Any] = {}
     info: Dict[str, Any] = {}
+    live: Optional[Dict[str, Any]] = None
     version: int = 0
+
+
+class RoutingStrategyEvidence(BaseModel):
+    precision: float
+    recall: float
+
+
+class RoutingEvidence(BaseModel):
+    """Equal-size routing results from the paper report, when that report is present."""
+    available: bool
+    source: Optional[str] = None
+    disagreement: Optional[RoutingStrategyEvidence] = None
+    top_b: Optional[RoutingStrategyEvidence] = None
 
 
 class LivePlanOut(BaseModel):
@@ -437,6 +453,7 @@ class QueueItem(BaseModel):
     suggestion_source: Optional[str] = None
     suggestion_confidence: Optional[float] = None
     llm_source: str
+    llm_origin: Optional[str] = None
     route_bucket: str
     fused_score: Optional[float] = None
     fused_rank: Optional[int] = None
@@ -507,6 +524,9 @@ class Sample(BaseModel):
     llm_confidence: Optional[float] = None
     llm_rationale: Optional[str] = None
     llm_source: str
+    llm_origin: Optional[str] = None  # live | cached | mock (uploads); when and with which model it was answered below
+    llm_answered_at: Optional[str] = None
+    llm_model_id: Optional[str] = None
     route_bucket: str
     fused_score: Optional[float] = None
     fused_rank: Optional[int] = None

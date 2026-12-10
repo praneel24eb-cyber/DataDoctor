@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Literal, Optional, Protocol, Tuple
 import warnings
@@ -463,6 +464,7 @@ def run_llm_judge(
     prompt_template_override: Optional[str] = None,
     max_reference_classes: Optional[int] = None,
     stop_exception: Optional[type] = None,
+    on_answer: Optional[Callable[[int, str, str, float, str, str], None]] = None,
 ) -> DatasetArtifact:
     """Judge train-local routes, using blind (default), anchored, or reference-free prompts.
 
@@ -475,6 +477,9 @@ def run_llm_judge(
     ``stop_exception`` (product, live providers): an exception class (with a ``reason`` attribute) that the client raises
     when it must stop, e.g. a daily quota is used up. The judge then stops calling, keeps every answer received so far
     (they are already cached), and marks the remaining routed rows as not judged. ``None`` (the default) changes nothing.
+
+    ``on_answer(train_index, origin, label_name, confidence, rationale, answered_at)`` (product): called as each row's
+    answer is known; ``origin`` is "live", "cached" or "mock". ``None`` (the default) changes nothing.
     """
     if artifact.modality != "text" and not allow_vision_stretch:
         raise ValueError("LLM Judge in MVP is scoped strictly to text datasets (AG News).")
@@ -619,6 +624,12 @@ def run_llm_judge(
         suggested[index] = to_index.get(lbl_for_cache.casefold(), -1) if lbl_for_cache else -1
         confidences[index] = confidence
         rationales[index] = rationale
+        if on_answer is not None:
+            if cached is None:
+                origin, answered_at = ("mock" if provider == "mock" else "live"), datetime.now(timezone.utc).isoformat()
+            else:
+                origin, answered_at = ("mock" if provider == "mock" else "cached"), str(cached.get("created_at") or "")
+            on_answer(int(index), origin, lbl_for_cache, float(confidence), str(rationale), answered_at)
 
     virtual_cost = compute_virtual_cost_usd(total_input_tokens, total_output_tokens, provider_cfg)
     artifact.llm_suggested_label = suggested

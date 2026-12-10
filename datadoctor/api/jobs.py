@@ -54,6 +54,7 @@ class Job:
     reused: bool = False
     cache_stats: Dict[str, Any] = field(default_factory=dict)
     info: Dict[str, Any] = field(default_factory=dict)
+    live: Optional[Dict[str, Any]] = None  # live LLM judging status (uploads): calls, tokens, rate, ETA, answers so far
     version: int = 0
     cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
 
@@ -76,6 +77,7 @@ class Job:
             "reused": self.reused,
             "cache_stats": self.cache_stats,
             "info": self.info,
+            "live": self.live,
             "version": self.version,
         }
 
@@ -193,6 +195,12 @@ class JobManager:
                 last_write[0] = now
                 self._write(job)
 
+        def live(snapshot: Dict[str, Any]) -> None:
+            with self._lock:
+                job.live = snapshot
+                job.version += 1
+
+        cb.live = live  # type: ignore[attr-defined]
         return cb
 
     def _finish(self, job: Job, status: str, message: str, error: Optional[str] = None) -> None:

@@ -166,8 +166,13 @@ class AuditSettings:
     degraded_reference_policy: Literal["noref", "human_queue"] = "noref"
     max_rows: Optional[int] = None
     seed: int = 42
+    # Which rows the LLM judge sees. "disagreement" is the research router (rows where the views disagree);
+    # "top_b" also fills the unused budget with the most suspicious review-queue rows (see router/budget_fill.py).
+    llm_selection: Literal["disagreement", "top_b"] = "disagreement"
 
     def validate(self) -> None:
+        if self.llm_selection not in ("disagreement", "top_b"):
+            raise AuditError(f"Unknown llm_selection {self.llm_selection!r}: use 'disagreement' or 'top_b'.")
         if self.mode not in ("real-use", "benchmark"):
             raise AuditError(f"Unknown mode {self.mode!r}: use 'real-use' or 'benchmark'.")
         if self.llm_provider not in LLM_PROVIDERS:
@@ -205,6 +210,15 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def settings_record(settings: "AuditSettings") -> Dict[str, Any]:
+    """Settings as hashed into run ids and written to run.json: a field added later is left out at its default,
+    so existing run ids and run files do not change."""
+    data = asdict(settings)
+    if data.get("llm_selection") == "disagreement":
+        data.pop("llm_selection", None)
+    return data
+
+
 _MAPPING_DEFAULTS = {"mode": "text", "feature_cols": None, "merge_label_variants": True}
 
 
@@ -223,7 +237,7 @@ def compute_run_id(input_sha256: str, mapping: ColumnMapping, settings: AuditSet
         {
             "input_sha256": input_sha256,
             "mapping": _mapping_for_hash(mapping),
-            "settings": asdict(settings),
+            "settings": settings_record(settings),
             "datadoctor_version": DATADOCTOR_VERSION,
             "run_format_version": RUN_FORMAT_VERSION,
         },
@@ -855,7 +869,8 @@ def _coords_2d(embeddings: np.ndarray, seed: int) -> tuple[np.ndarray, str]:
     return coords.astype(np.float32), "pca"
 
 
-def _scores_frame(artifact: DatasetArtifact, view: ScoringView, settings: AuditSettings, llm_provider: str) -> pd.DataFrame:
+def _scores_frame(artifact: DatasetArtifact, view: ScoringView, settings: AuditSettings, llm_provider: str,
+                  provenance: Optional[Dict[int, Tuple[str, str]]] = None) -> pd.DataFrame:
     """One row per sample of the full artifact; scoring results placed at ``view.rows``."""
     sc = view.artifact
     names = list(artifact.class_names)
@@ -922,6 +937,9 @@ def _scores_frame(artifact: DatasetArtifact, view: ScoringView, settings: AuditS
     df["llm_confidence"] = _per_row(np.where(llm_called, llm_conf, np.nan), np.nan, np.float64)
     df["llm_rationale"] = _per_row(np.array(llm_rat, dtype=object), "", object)
     df["llm_source"] = _per_row(llm_source, "none", object)
+    if provenance is not None:  # uploads only: where each answer came from ("live", "cached" or "mock") and when
+        df["llm_origin"] = _per_row(np.array([provenance.get(i, ("", ""))[0] for i in range(n)], dtype=object), "", object)
+        df["llm_answered_at"] = _per_row(np.array([provenance.get(i, ("", ""))[1] for i in range(n)], dtype=object), "", object)
     df["suggested_label"] = pd.array(_per_row(suggested.astype(np.float64), np.nan, np.float64), dtype="Int64")
     df["suggested_label_name"] = [names[int(v)] if pd.notna(v) else "" for v in df["suggested_label"]]
     df["suggestion_source"] = _per_row(suggestion_source, "", object)
@@ -1194,6 +1212,7 @@ def run_audit(
         progress_cb=progress,
         timings=timings,
         preview=inspection.dataframe.head(PREVIEW_ROWS),
+        llm_provenance=True,  # uploads record whether each LLM answer was live, cached or mock, and when
     )
 
 
@@ -1215,6 +1234,7 @@ def run_audit_artifact(
     progress_cb: Optional[ProgressCallback] = None,
     timings: Optional[Dict[str, float]] = None,
     preview: Optional[pd.DataFrame] = None,
+    llm_provenance: bool = False,
 ) -> AuditResult:
     """Audit an already-loaded text artifact. Used by ``run_audit`` and the demo builder.
 
@@ -1351,6 +1371,11 @@ def run_audit_artifact(
             ),
             "Routing samples",
         )
+        llm_selection_info: Optional[Dict[str, Any]] = None
+        if settings.llm_selection == "top_b" and len(sc.class_names) <= LLM_MAX_CLASSES:  # also with no provider, so a later live plan matches
+            from datadoctor.router.budget_fill import fill_llm_budget
+
+            llm_selection_info = fill_llm_budget(sc, settings.budget_cap_fraction)
         sc.validate("routed")
 
         llm_provider = settings.llm_provider
@@ -1364,6 +1389,8 @@ def run_audit_artifact(
             llm_provider = "none"
         llm_routing: Optional[Dict[str, Any]] = None
         live_client = None
+        llm_origin: Dict[int, Tuple[str, str]] = {}
+        llm_model_id: Optional[str] = None
         if n_classes <= LLM_MAX_CLASSES:
             from datadoctor.router.llm_judge import plan_llm_judge, run_llm_judge
             from datadoctor.router.sqlite_cache import LLMCacheDB
@@ -1407,6 +1434,32 @@ def run_audit_artifact(
                     f"rate limit {plan['max_rpm']:g} per minute"
                 )
             judge_kwargs: Dict[str, Any] = {}
+            reporter = None
+            live_cb = getattr(progress, "live", None)  # set by the API job so the Routing page can show live status
+            if llm_provenance or live_cb is not None:
+                from datadoctor.live_status import LiveReporter
+                from datadoctor.router.llm_config import load_llm_config as _load_cfg
+
+                _model = str(_load_cfg().get("providers", {}).get(llm_provider, {}).get("model_id"))
+                llm_model_id = _model
+                _names = list(sc.class_names)
+
+                def _row_info(i: int) -> Dict[str, Any]:
+                    text = str(sc.raw_references[i])
+                    sid = int(sc.sample_ids[i])
+                    src = artifact.meta.get("source_id")
+                    full = int(np.flatnonzero(artifact.sample_ids == sid)[0]) if src is not None else None
+                    return {"sample_id": sid, "source_id": None if src is None else str(src[full]),
+                            "text": text if len(text) <= 240 else text[:239] + "…", "given_label": _names[int(sc.given_labels[i])]}
+
+                reporter = LiveReporter(live_cb or (lambda snap: None), provider=llm_provider, model_id=_model,
+                                        planned=int(plan["planned_calls"]), routed=int(plan["routed"]), row_info=_row_info)
+
+                def _on_answer(index: int, origin: str, label: str, conf: float, rationale: str, at: str) -> None:
+                    llm_origin[index] = (origin, at)
+                    reporter.answer(index, origin, label, conf, rationale, at)
+
+                judge_kwargs["on_answer"] = _on_answer
             if llm_provider == "groq":
                 from datadoctor.router import live_guard
                 from datadoctor.router import llm_judge as _judge_module
@@ -1418,11 +1471,13 @@ def run_audit_artifact(
                     lambda *a, **k: _judge_module._live_completion(*a, **k),  # looked up per call (tests replace it)
                     limits=pcfg.get("limits"),
                     planned_calls=int(plan["planned_calls"]),
-                    progress=_sub_progress(progress, "llm"),
+                    progress=(lambda f, m, _sub=_sub_progress(progress, "llm"): (_sub(f, m), reporter.push() if reporter else None)[0]),
                     temperature=float(pcfg.get("temperature", 0.0)),
                 )
+                if reporter is not None:
+                    reporter.client = live_client
                 # The guarded client does its own request and token throttling.
-                judge_kwargs = {"client": live_client, "rate_limiter": TokenBucketRateLimiter(0), "stop_exception": live_guard.LiveJudgeStopped}
+                judge_kwargs.update(client=live_client, rate_limiter=TokenBucketRateLimiter(0), stop_exception=live_guard.LiveJudgeStopped)
             _stage(
                 progress,
                 timings,
@@ -1440,6 +1495,9 @@ def run_audit_artifact(
             )
             if live_client is not None:
                 sc.meta.setdefault("llm_judge", {})["live"] = live_client.stats.summary()
+            if reporter is not None:
+                reporter.push(finished=True, stopped=sc.meta.get("llm_judge", {}).get("stopped_reason"),
+                              not_judged=int(sc.meta.get("llm_judge", {}).get("not_judged", 0)))
             stopped = sc.meta.get("llm_judge", {}).get("stopped_reason")
             if stopped:
                 n_unjudged = int(sc.meta["llm_judge"].get("not_judged", 0))
@@ -1471,7 +1529,7 @@ def run_audit_artifact(
             progress, timings, "neighbours_coords", _neighbours_coords, "Saving neighbours and map coordinates"
         )
 
-        scores = _scores_frame(artifact, view, settings, llm_provider)
+        scores = _scores_frame(artifact, view, settings, llm_provider, llm_origin if llm_provenance else None)
         budget_curve = _stage(
             progress,
             timings,
@@ -1500,6 +1558,8 @@ def run_audit_artifact(
         judge_meta.pop("reference_pool", None)
         if llm_disabled_reason:
             judge_meta["disabled_reason"] = llm_disabled_reason
+        if llm_provenance and llm_model_id and llm_provider != "none":
+            judge_meta["model_id"] = llm_model_id
         run = {
             "run_format_version": RUN_FORMAT_VERSION,
             "run_id": run_id,
@@ -1511,8 +1571,9 @@ def run_audit_artifact(
             "column_mapping": asdict(mapping) if mapping is not None else None,
             "validation": validation,
             **({"representation": artifact.meta["representation"]} if "representation" in artifact.meta else {}),
+            **({"llm_selection": llm_selection_info} if llm_selection_info else {}),
             "mode": settings.mode,
-            "settings": asdict(settings),
+            "settings": settings_record(settings),
             "profile": settings.profile,
             "backbones": {"A": settings.backbone_a, "B": settings.backbone_b},
             "llm_provider": settings.llm_provider,

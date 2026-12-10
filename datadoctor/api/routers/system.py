@@ -9,7 +9,7 @@ from fastapi import APIRouter, Query, Request
 
 from datadoctor import __version__, service
 from datadoctor.api.core import MODE_HEADER, paginate
-from datadoctor.api.models import AppConfig, DemoInfo, DemoList, Health, Page, ProviderList, ProviderStatus, SessionInfo
+from datadoctor.api.models import RoutingEvidence, AppConfig, DemoInfo, DemoList, Health, Page, ProviderList, ProviderStatus, SessionInfo
 
 router = APIRouter(prefix="/api", tags=["system"])
 
@@ -78,3 +78,37 @@ def sessions(request: Request, page: int = 1, page_size: int = Query(50, le=500)
 @router.get("/llm/providers", response_model=ProviderList)
 def providers() -> ProviderList:
     return ProviderList(items=[ProviderStatus(**s) for s in service.llm_provider_status()])
+
+
+def _routing_evidence(reports_dir: Path) -> dict:
+    """Equal-size routing strategies (Disagreement vs Top-B RRF), read from the paper results report at request time."""
+    import re
+
+    none = {"available": False, "source": None, "disagreement": None, "top_b": None}
+    if not reports_dir or not Path(reports_dir).is_dir():
+        return none
+    path = next(iter(sorted(Path(reports_dir).rglob("paper_results.md"))), None)
+    if path is None:
+        return none
+    text = path.read_text(encoding="utf-8", errors="replace")
+    start = text.find("### Equal-size routing strategies")
+    if start < 0:
+        return none
+    end = text.find("\n### ", start + 5)
+    section = text[start:] if end < 0 else text[start:end]
+    rows = {}
+    for line in section.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) >= 3:
+            nums = [re.match(r"-?\d+(?:\.\d+)?", c) for c in cells[1:3]]
+            if all(nums):
+                rows[cells[0].lower()] = {"precision": float(nums[0].group()), "recall": float(nums[1].group())}
+    dis, top = rows.get("disagreement"), next((v for k, v in rows.items() if k.startswith("top-b")), None)
+    if dis is None or top is None:
+        return none
+    return {"available": True, "source": f"{path.name}, section 6 (Routing)", "disagreement": dis, "top_b": top}
+
+
+@router.get("/llm/routing-evidence", response_model=RoutingEvidence)
+def routing_evidence(request: Request) -> RoutingEvidence:
+    return RoutingEvidence(**_routing_evidence(request.app.state.reports_dir))

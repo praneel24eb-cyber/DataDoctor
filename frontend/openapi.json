@@ -82,6 +82,7 @@
               "budget_cap_fraction": 0.02,
               "degraded_reference_policy": "noref",
               "llm_provider": "mock",
+              "llm_selection": "top_b",
               "mode": "real-use",
               "profile": "english",
               "quick": false
@@ -1338,6 +1339,18 @@
             "title": "Kind",
             "type": "string"
           },
+          "live": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live"
+          },
           "message": {
             "title": "Message",
             "type": "string"
@@ -2519,6 +2532,17 @@
             ],
             "title": "Is Noisy"
           },
+          "llm_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Origin"
+          },
           "llm_source": {
             "title": "Llm Source",
             "type": "string"
@@ -2823,6 +2847,69 @@
         "title": "ReportOut",
         "type": "object"
       },
+      "RoutingEvidence": {
+        "description": "Equal-size routing results from the paper report, when that report is present.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "disagreement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoutingStrategyEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "top_b": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoutingStrategyEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "RoutingEvidence",
+        "type": "object"
+      },
+      "RoutingStrategyEvidence": {
+        "properties": {
+          "precision": {
+            "title": "Precision",
+            "type": "number"
+          },
+          "recall": {
+            "title": "Recall",
+            "type": "number"
+          }
+        },
+        "required": [
+          "precision",
+          "recall"
+        ],
+        "title": "RoutingStrategyEvidence",
+        "type": "object"
+      },
       "RoutingSummary": {
         "properties": {
           "bucket_counts": {
@@ -3038,6 +3125,17 @@
             ],
             "title": "Is Noisy"
           },
+          "llm_answered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Answered At"
+          },
           "llm_confidence": {
             "anyOf": [
               {
@@ -3048,6 +3146,28 @@
               }
             ],
             "title": "Llm Confidence"
+          },
+          "llm_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Model Id"
+          },
+          "llm_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Origin"
           },
           "llm_rationale": {
             "anyOf": [
@@ -3401,6 +3521,15 @@
               "gemini"
             ],
             "title": "Llm Provider",
+            "type": "string"
+          },
+          "llm_selection": {
+            "default": "top_b",
+            "enum": [
+              "top_b",
+              "disagreement"
+            ],
+            "title": "Llm Selection",
             "type": "string"
           },
           "max_rows": {
@@ -3884,6 +4013,7 @@
               "budget_cap_fraction": 0.02,
               "degraded_reference_policy": "noref",
               "llm_provider": "mock",
+              "llm_selection": "top_b",
               "mode": "real-use",
               "profile": "english",
               "quick": false
@@ -6126,6 +6256,27 @@
           }
         },
         "summary": "Providers",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/api/llm/routing-evidence": {
+      "get": {
+        "operationId": "routing_evidence_api_llm_routing_evidence_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingEvidence"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Routing Evidence",
         "tags": [
           "system"
         ]
