@@ -142,6 +142,7 @@ export const handlers = [
   http.post('/api/demo/:name/reset', ({ request }) => { state.decisions = []; return respond(request, GET['/api/demo'].demos[0]) }),
   http.get('/api/sessions', ({ request }) => respond(request, { items: [], total: 0, page: 1, page_size: 20 })),
   http.get('/api/llm/providers', ({ request }) => respond(request, GET['/api/llm/providers'])),
+  http.get('/api/llm/routing-evidence', () => HttpResponse.json({ available: false, source: null, disagreement: null, top_b: null })),
 
   http.get('/api/benchmark/overview', ({ request }) =>
     respond(request, { available: false, reason: 'Research results are not available yet: no benchmark output was found in the demo fixtures.', datasets: [], noise_types: [], noise_rates: [], methods: [], seeds: [], n_cells: 0, figures: [], tables: {} })),

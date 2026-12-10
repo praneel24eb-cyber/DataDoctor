@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useLivePlan, useLlmOutcomes, useLlmUsage, useProviders, useReferencePool, useRoutingScatter, useRoutingSummary, useStartLive } from '../api/hooks'
+import { useJob, useLivePlan, useLlmOutcomes, useLlmUsage, useProviders, useReferencePool, useRoutingScatter, useRoutingSummary, useStartLive } from '../api/hooks'
 import { Chart } from '../charts/LazyChart'
 import { bucketNoiseOption, routingScatterOption, sankeyOption } from '../charts/options2'
 import { Callout, MockLlmBadge } from '../components/Banners'
 import { Button } from '../components/Button'
+import { LiveJudging, type LiveStatus } from '../components/LiveJudging'
 import { Card, SectionTitle } from '../components/Card'
 import { ChartCard } from '../components/ChartCard'
 import { KpiCard, KpiRow } from '../components/KpiCard'
@@ -18,6 +19,29 @@ import { GLOSSARY } from '../lib/glossary'
 
 const PREBUILT_NOTE =
   'This is a prebuilt demo run with no uploaded file, so it cannot be re-run with a live LLM judge. Upload your own file on Data Intake to try one.'
+
+/** A running (or finished) live judging job: progress, rate, ETA and every answer as it arrives. */
+export function LiveJob({ jobId }: { jobId: string }) {
+  const [polling, setPolling] = useState(true)
+  const job = useJob(jobId, polling)
+  const j = job.data
+  const running = !j || j.status === 'queued' || j.status === 'running'
+  useEffect(() => {
+    if (j && !running) setPolling(false)
+  }, [j, running])
+  return (
+    <div className="mt-3 space-y-3" data-testid="live-job" data-status={j?.status ?? 'starting'}>
+      <p className="text-[13px]" aria-live="polite">{j ? j.message : 'Starting…'}</p>
+      <LiveJudging live={j?.live as LiveStatus | null | undefined} />
+      {j?.status === 'failed' ? <Callout tone="error" title="The live run could not finish">{j.error ?? 'Something went wrong.'}</Callout> : null}
+      {j?.status === 'complete' ? (
+        <Link className="text-blue underline" to={`/d/${encodeURIComponent(j.run_id ?? j.job_id)}/routing`}>
+          Open the finished run
+        </Link>
+      ) : null}
+    </div>
+  )
+}
 
 function LivePanel({ ds, prebuilt }: { ds: string; prebuilt: boolean }) {
   const providers = useProviders()
@@ -84,13 +108,16 @@ function LivePanel({ ds, prebuilt }: { ds: string; prebuilt: boolean }) {
                     Run live
                   </Button>
                   {start.data ? (
-                    <p className="mt-2 text-[13px]">
-                      Started. Follow progress in{' '}
-                      <Link className="text-blue underline" to={`/intake?job=${start.data.job_id}`}>
-                        Data Intake
-                      </Link>
-                      .
-                    </p>
+                    <>
+                      <p className="mt-2 text-[13px]">
+                        Started. Progress is shown here; it is also in{' '}
+                        <Link className="text-blue underline" to={`/intake?job=${start.data.job_id}`}>
+                          Data Intake
+                        </Link>
+                        .
+                      </p>
+                      <LiveJob jobId={start.data.job_id} />
+                    </>
                   ) : null}
                   {start.isError ? (
                     <p role="alert" className="mt-2 text-flag-text">

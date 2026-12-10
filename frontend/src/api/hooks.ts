@@ -29,6 +29,7 @@ export const useConfig = () => useGet<S['AppConfig']>(['config'], '/api/config')
 export const useDemos = () => useGet<S['DemoList']>(['demos'], '/api/demo')
 export const useSessions = () => useGet<S['Page_SessionInfo_']>(['sessions'], '/api/sessions', { page_size: 20 })
 export const useProviders = () => useGet<S['ProviderList']>(['providers'], '/api/llm/providers')
+export const useRoutingEvidence = () => useGet<S['RoutingEvidence']>(['routing-evidence'], '/api/llm/routing-evidence')
 
 export function useResetDemo() {
   const qc = useQueryClient()

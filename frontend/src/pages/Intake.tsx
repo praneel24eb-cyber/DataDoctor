@@ -3,10 +3,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { S } from '../api/client'
 import { downloadUrl, errorMessage } from '../api/client'
-import { useCancelJob, useJob, useProviders, useQualityScan, useStartAudit, useUpload, useValidate } from '../api/hooks'
+import { useCancelJob, useJob, useProviders, useQualityScan, useRoutingEvidence, useStartAudit, useUpload, useValidate } from '../api/hooks'
 import { Callout } from '../components/Banners'
 import { Button } from '../components/Button'
 import { Card, SectionTitle } from '../components/Card'
+import { InfoTooltip } from '../components/InfoTooltip'
+import { LiveJudging, type LiveStatus } from '../components/LiveJudging'
 import { PageHeader } from '../components/PageHeader'
 import { Stepper } from '../components/Stepper'
 import { fmtInt, fmtSeconds } from '../lib/format'
@@ -81,6 +83,7 @@ export function JobProgress({ jobId }: { jobId: string }) {
         {j.reused ? ' · reused an identical earlier audit' : ''}
       </p>
       <Stepper stages={j.stages} completed={j.completed_stages} current={j.stage} failed={j.status === 'failed'} />
+      <LiveJudging live={j.live as LiveStatus | null | undefined} />
       {j.status === 'complete' ? (
         <div className="flex items-center gap-3">
           <CheckCircle2 className="text-clear" aria-hidden="true" />
@@ -94,6 +97,13 @@ export function JobProgress({ jobId }: { jobId: string }) {
       {j.status === 'interrupted' ? <Callout tone="warn" title="The audit was interrupted">The server stopped while it was running. Start it again; finished embedding work is reused.</Callout> : null}
     </div>
   )
+}
+
+/** Tooltip for the row-selection option; the numbers come from the paper report when it is present, never typed here. */
+export function selectionHelp(ev?: S['RoutingEvidence']): string {
+  const base = 'At equal size, Top-B selection had higher precision than disagreement in our experiments (paper_results.md section 6).'
+  if (!ev?.available || !ev.disagreement || !ev.top_b) return base
+  return `${base} Precision: Top-B ${ev.top_b.precision.toFixed(2)} vs disagreement ${ev.disagreement.precision.toFixed(2)}; recall: ${ev.top_b.recall.toFixed(3)} vs ${ev.disagreement.recall.toFixed(3)}.`
 }
 
 export default function Intake() {
@@ -112,8 +122,10 @@ export default function Intake() {
   const [mode, setMode] = useState<InputMode>('text')
   const [mergeVariants, setMergeVariants] = useState(true)
   const quality = useQualityScan()
-  const [settings, setSettings] = useState<S['SettingsIn']>({ mode: 'real-use', profile: 'english', llm_provider: 'mock', degraded_reference_policy: 'noref', budget_cap_fraction: 0.02, quick: false })
+  const [settings, setSettings] = useState<S['SettingsIn']>({ mode: 'real-use', profile: 'english', llm_provider: 'mock', llm_selection: 'top_b', degraded_reference_policy: 'noref', budget_cap_fraction: 0.02, quick: false })
   const [confirmLive, setConfirmLive] = useState(false)
+  const [providerTouched, setProviderTouched] = useState(false)
+  const evidence = useRoutingEvidence()
   const up = upload.data
   const v = validate.data
 
@@ -159,6 +171,13 @@ export default function Intake() {
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [up?.dataset_id, JSON.stringify(body)])
+
+  // Preselect Groq when it is set up (the confirmation below is still required); otherwise stay on Mock and say why.
+  const groqStatus = providers.data?.items.find((p) => p.provider === 'groq')
+  useEffect(() => {
+    if (!providers.data || providerTouched) return
+    setSettings((s) => (s.llm_provider === (groqStatus?.available ? 'groq' : 'mock') ? s : { ...s, llm_provider: groqStatus?.available ? 'groq' : 'mock' }))
+  }, [providers.data, providerTouched, groqStatus?.available])
 
   const columns = up?.columns.map((c) => c.name) ?? []
   const sug = (up?.suggestion ?? {}) as Record<string, any>
@@ -288,7 +307,7 @@ export default function Intake() {
 
             <Card className="mb-6">
               <SectionTitle>3. Options</SectionTitle>
-              <div className="grid gap-4 md:grid-cols-3">
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
                 <label className="block text-xs text-muted">Language
                   <select className={select} value={settings.profile} onChange={(e) => setSettings({ ...settings, profile: e.target.value as 'english' | 'multilingual' })}>
                     <option value="english">English</option>
@@ -296,13 +315,23 @@ export default function Intake() {
                   </select>
                 </label>
                 <label className="block text-xs text-muted">LLM judge
-                  <select className={select} value={settings.llm_provider} onChange={(e) => { setSettings({ ...settings, llm_provider: e.target.value as S['SettingsIn']['llm_provider'] }); setConfirmLive(false) }}>
+                  <select className={select} value={settings.llm_provider} onChange={(e) => { setProviderTouched(true); setSettings({ ...settings, llm_provider: e.target.value as S['SettingsIn']['llm_provider'] }); setConfirmLive(false) }}>
                     <option value="mock">Mock LLM (placeholder, offline)</option>
                     <option value="none">No LLM</option>
                     <option value="groq">Groq (live, free plan, rate-limited)</option>
                     <option value="gemini">Gemini (live)</option>
                   </select>
                 </label>
+                <div className="block text-xs text-muted">
+                  <span className="inline-flex items-center gap-1">
+                    <label htmlFor="llm-selection">Which rows the LLM sees</label>
+                    <InfoTooltip label="About choosing the rows the LLM sees" text={selectionHelp(evidence.data)} />
+                  </span>
+                  <select id="llm-selection" className={select} value={settings.llm_selection ?? 'top_b'} disabled={settings.llm_provider === 'none'} onChange={(e) => setSettings({ ...settings, llm_selection: e.target.value as 'top_b' | 'disagreement' })}>
+                    <option value="top_b">Most suspicious rows in the review queue, up to the LLM budget</option>
+                    <option value="disagreement">Only rows where the detection views disagree</option>
+                  </select>
+                </div>
                 <label className="block text-xs text-muted">When the example pool is incomplete
                   <select className={select} value={settings.degraded_reference_policy} onChange={(e) => setSettings({ ...settings, degraded_reference_policy: e.target.value as 'noref' | 'human_queue' })}>
                     <option value="noref">Ask the LLM without examples</option>
@@ -310,7 +339,16 @@ export default function Intake() {
                   </select>
                 </label>
               </div>
-              <p className="mt-3 text-[13px] text-muted">The LLM judge only sees the few rows where the detection views disagree, up to {Math.round((settings.budget_cap_fraction ?? 0.02) * 100)}% of rows.</p>
+              <p className="mt-3 text-[13px] text-muted" data-testid="llm-selection-note">
+                {settings.llm_selection === 'disagreement'
+                  ? `The LLM judge only sees the few rows where the detection views disagree, up to ${Math.round((settings.budget_cap_fraction ?? 0.02) * 100)}% of rows.`
+                  : `The LLM judge sees the most suspicious rows of the review queue, up to ${Math.round((settings.budget_cap_fraction ?? 0.02) * 100)}% of rows (the LLM budget).`}
+              </p>
+              {!providerTouched && providers.data && !groqStatus?.available && settings.llm_provider === 'mock' ? (
+                <p className="mt-2 text-[13px] text-muted" data-testid="groq-preselect-note">
+                  Mock LLM is preselected because Groq is not set up{groqStatus?.reason ? `: ${groqStatus.reason}` : ''}
+                </p>
+              ) : null}
               {liveProvider ? (
                 <div className="mt-3 rounded-button border border-[#EBD3AE] bg-[#FBF3E6] p-3 text-sm" data-testid="live-confirm">
                   {providerStatus && !providerStatus.available ? (

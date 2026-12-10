@@ -614,6 +614,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/llm/routing-evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Routing Evidence */
+        get: operations["routing_evidence_api_llm_routing_evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions": {
         parameters: {
             query?: never;
@@ -1159,6 +1176,7 @@ export interface components {
              *       "budget_cap_fraction": 0.02,
              *       "degraded_reference_policy": "noref",
              *       "llm_provider": "mock",
+             *       "llm_selection": "top_b",
              *       "mode": "real-use",
              *       "profile": "english",
              *       "quick": false
@@ -1594,6 +1612,10 @@ export interface components {
             job_id: string;
             /** Kind */
             kind: string;
+            /** Live */
+            live?: {
+                [key: string]: unknown;
+            } | null;
             /** Message */
             message: string;
             /**
@@ -1968,6 +1990,8 @@ export interface components {
             hygiene_issues: string[];
             /** Is Noisy */
             is_noisy?: boolean | null;
+            /** Llm Origin */
+            llm_origin?: string | null;
             /** Llm Source */
             llm_source: string;
             /** Route Bucket */
@@ -2049,6 +2073,25 @@ export interface components {
             /** Real Use View */
             real_use_view: boolean;
         };
+        /**
+         * RoutingEvidence
+         * @description Equal-size routing results from the paper report, when that report is present.
+         */
+        RoutingEvidence: {
+            /** Available */
+            available: boolean;
+            disagreement?: components["schemas"]["RoutingStrategyEvidence"] | null;
+            /** Source */
+            source?: string | null;
+            top_b?: components["schemas"]["RoutingStrategyEvidence"] | null;
+        };
+        /** RoutingStrategyEvidence */
+        RoutingStrategyEvidence: {
+            /** Precision */
+            precision: number;
+            /** Recall */
+            recall: number;
+        };
         /** RoutingSummary */
         RoutingSummary: {
             /** Bucket Counts */
@@ -2117,8 +2160,14 @@ export interface components {
             }[];
             /** Is Noisy */
             is_noisy?: boolean | null;
+            /** Llm Answered At */
+            llm_answered_at?: string | null;
             /** Llm Confidence */
             llm_confidence?: number | null;
+            /** Llm Model Id */
+            llm_model_id?: string | null;
+            /** Llm Origin */
+            llm_origin?: string | null;
             /** Llm Rationale */
             llm_rationale?: string | null;
             /** Llm Source */
@@ -2227,6 +2276,12 @@ export interface components {
              * @enum {string}
              */
             llm_provider: "none" | "mock" | "groq" | "gemini";
+            /**
+             * Llm Selection
+             * @default top_b
+             * @enum {string}
+             */
+            llm_selection: "top_b" | "disagreement";
             /** Max Rows */
             max_rows?: number | null;
             /**
@@ -2414,6 +2469,7 @@ export interface components {
              *       "budget_cap_fraction": 0.02,
              *       "degraded_reference_policy": "noref",
              *       "llm_provider": "mock",
+             *       "llm_selection": "top_b",
              *       "mode": "real-use",
              *       "profile": "english",
              *       "quick": false
@@ -3612,6 +3668,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderList"];
+                };
+            };
+        };
+    };
+    routing_evidence_api_llm_routing_evidence_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingEvidence"];
                 };
             };
         };

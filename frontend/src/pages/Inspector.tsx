@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQueue, useQueuePosition, useSample } from '../api/hooks'
 import { Chart } from '../charts/LazyChart'
 import { Callout, MockLlmBadge } from '../components/Banners'
+import { LlmOriginBadge } from '../components/LiveJudging'
 import { Button } from '../components/Button'
 import { Card, SectionTitle } from '../components/Card'
 import { ChartCard } from '../components/ChartCard'
@@ -127,7 +128,7 @@ export default function Inspector() {
                     <div className="mt-4 rounded-button border border-line bg-subtle p-3 text-sm">
                       <div className="mb-1 flex flex-wrap items-center gap-2">
                         <span className="font-medium">LLM judge</span>
-                        {s.llm_source === 'mock' ? <MockLlmBadge /> : <span className="text-xs text-muted">live</span>}
+                        {s.llm_source === 'mock' || s.llm_origin === 'mock' ? <MockLlmBadge /> : <LlmOriginBadge origin={s.llm_origin ?? 'live'} model={s.llm_model_id} at={s.llm_answered_at} />}
                         <span className="text-xs text-muted">suggests {s.llm_suggested_label_name ?? 'no label'}{s.llm_confidence != null ? `, confidence ${fmtScore(s.llm_confidence)}` : ''}</span>
                       </div>
                       <p className="text-ink">{s.llm_rationale || 'No rationale was returned.'}</p>

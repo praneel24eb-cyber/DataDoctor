@@ -57,9 +57,9 @@ describe('Intake: the live-call confirmation', () => {
   })
 })
 
-async function renderIntake(opts: { validate?: Record<string, unknown>; suggestion?: Record<string, unknown>; onValidate?: (body: any) => void }) {
+async function renderIntake(opts: { validate?: Record<string, unknown>; suggestion?: Record<string, unknown>; onValidate?: (body: any) => void; providers?: typeof providers }) {
   server.use(
-    http.get('/api/llm/providers', () => HttpResponse.json(providers)),
+    http.get('/api/llm/providers', () => HttpResponse.json(opts.providers ?? providers)),
     http.post('/api/datasets/upload', async () => {
       const base = (await import('../mocks/fixtures/dev_synthetic.json')).default.upload as Record<string, any>
       return HttpResponse.json({ ...base, suggestion: { ...base.suggestion, ...opts.suggestion } })
@@ -139,5 +139,60 @@ describe('Intake: live Groq wording', () => {
     expect(screen.getByTestId('live-day-warning')).toHaveTextContent(/will not fit in one day/)
     expect(screen.getByRole('checkbox', { name: /I confirm: send the text of up to 400 rows to groq/ })).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/real money|\(live, paid\)/)
+  })
+})
+
+describe('Intake: which rows the LLM sees, and the provider preselect', () => {
+  const evidence = { available: true, source: 'paper_results.md', disagreement: { precision: 0.3323, recall: 0.0114 }, top_b: { precision: 0.7199, recall: 0.0137 } }
+  const offProviders = { items: [providers.items[0], { ...providers.items[1], available: false, reason: 'Set GROQ_API_KEY to enable Groq.' }] }
+
+  it('defaults uploads to the most suspicious queue rows and sends that choice with the settings', async () => {
+    const bodies: any[] = []
+    await renderIntake({ onValidate: (b) => bodies.push(b) })
+    const select = (await screen.findByLabelText('Which rows the LLM sees')) as HTMLSelectElement
+    expect(select.value).toBe('top_b')
+    expect(screen.getByRole('option', { name: 'Most suspicious rows in the review queue, up to the LLM budget' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Only rows where the detection views disagree' })).toBeInTheDocument()
+    await waitFor(() => expect(bodies.some((b) => b.settings.llm_selection === 'top_b')).toBe(true))
+    await userEvent.selectOptions(select, 'disagreement')
+    await waitFor(() => expect(bodies.some((b) => b.settings.llm_selection === 'disagreement')).toBe(true))
+    expect(screen.getByTestId('llm-selection-note')).toHaveTextContent(/only sees the few rows where the detection views disagree/)
+  })
+
+  it('shows the paper numbers in the tooltip only when the report supplies them', async () => {
+    server.use(http.get('/api/llm/routing-evidence', () => HttpResponse.json(evidence)))
+    await renderIntake({})
+    await userEvent.hover(await screen.findByRole('button', { name: 'About choosing the rows the LLM sees' }))
+    const tip = await screen.findAllByText(/Top-B selection had higher precision than disagreement/)
+    expect(tip[0]).toHaveTextContent('paper_results.md section 6')
+    expect(tip[0]).toHaveTextContent('Top-B 0.72 vs disagreement 0.33')
+  })
+
+  it('leaves the numbers out when the report is absent', async () => {
+    await renderIntake({})
+    await userEvent.hover(await screen.findByRole('button', { name: 'About choosing the rows the LLM sees' }))
+    const tip = await screen.findAllByText(/Top-B selection had higher precision than disagreement/)
+    expect(tip[0].textContent).not.toMatch(/\d\.\d\d/)
+  })
+
+  it('preselects Groq when it is set up, and the confirmation is still required with the real N', async () => {
+    await renderIntake({ validate: { can_audit: true, llm: { provider: 'groq', live: true, available: true, max_calls: 7, message: 'Groq live.' } } })
+    await waitFor(() => expect((screen.getByLabelText('LLM judge') as HTMLSelectElement).value).toBe('groq'))
+    const box = await screen.findByRole('checkbox', { name: /I confirm: send the text of up to 7 rows to groq/ })
+    expect(box).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Run audit' })).toBeDisabled()
+    await userEvent.click(box)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run audit' })).toBeEnabled())
+  })
+
+  it('preselects Mock and says why when Groq is not set up, and keeps a later manual choice', async () => {
+    await renderIntake({ providers: offProviders })
+    const sel = screen.getByLabelText('LLM judge') as HTMLSelectElement
+    expect(sel.value).toBe('mock')
+    expect(await screen.findByTestId('groq-preselect-note')).toHaveTextContent(/Mock LLM is preselected because Groq is not set up: Set GROQ_API_KEY to enable Groq\./)
+    await userEvent.selectOptions(sel, 'none')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(sel.value).toBe('none')
+    expect(screen.queryByTestId('groq-preselect-note')).toBeNull()
   })
 })
