@@ -202,9 +202,9 @@ Stack, folder structure, tokens and theme: exactly as in brief C2, C3 and D1–D
 | Methodology and Help | B13.1, B13.2 | |
 | Detection Analysis, LLM Judge | (Phase 2) | Not built on this branch. |
 
-- [ ] MSW handlers serve the dev demo fixture so every page works in `npm run dev` without the pipeline (brief C7).
-- [ ] Error boundary per page; skeletons that match the final layout; no raw errors shown (brief C6, A7).
-- [ ] Banners: Real-Use info strip, Benchmark strip, "Development data (synthetic)" for the dev demo, "Mock LLM (placeholder)" on every mock rationale.
+- [x] MSW handlers serve the dev demo fixture so every page works in `npm run dev` without the pipeline (brief C7).
+- [x] Error boundary per page; skeletons that match the final layout; no raw errors shown (brief C6, A7).
+- [x] Banners: Real-Use info strip, Benchmark strip, "Development data (synthetic)" for the dev demo, "Mock LLM (placeholder)" on every mock rationale.
 
 **Accept:**
 - Vitest unit tests for formatters, colour maps and mode-gating; component tests for `StatusBadge`, `KpiCard` and the decision buttons.

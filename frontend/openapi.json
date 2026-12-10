@@ -2205,6 +2205,14 @@
             "title": "Given Label Name",
             "type": "string"
           },
+          "hygiene_issues": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Hygiene Issues",
+            "type": "array"
+          },
           "is_noisy": {
             "anyOf": [
               {
@@ -3300,6 +3308,18 @@
               }
             ],
             "title": "Oof Folds"
+          },
+          "oracle_metrics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oracle Metrics"
           },
           "rare_classes": {
             "additionalProperties": {

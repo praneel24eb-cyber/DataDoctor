@@ -257,6 +257,7 @@ class Summary(BaseModel):
     settings: Dict[str, Any]
     true_noise_rate: Optional[float] = None
     injected_noise: Optional[Dict[str, Any]] = None
+    oracle_metrics: Optional[Dict[str, Any]] = None
 
 
 class LabelCount(BaseModel):
@@ -400,6 +401,7 @@ class QueueItem(BaseModel):
     decision_status: DecisionStatus
     final_label: Optional[int] = None
     final_label_name: Optional[str] = None
+    hygiene_issues: List[str] = []
     true_label: Optional[int] = None
     true_label_name: Optional[str] = None
     is_noisy: Optional[bool] = None

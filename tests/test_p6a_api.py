@@ -165,6 +165,16 @@ def test_benchmark_view_shows_ground_truth(client):
     item = client.get(f"/api/{DEMO}/queue", params={"page_size": 5}).json()["items"][0]
     assert "is_noisy" in item and "true_label_name" in item
     assert client.get(f"/api/{DEMO}/routing/summary").json()["per_bucket_true_noise_rate"]
+    om = summary["oracle_metrics"]
+    assert 0.5 < om["auroc"] <= 1 and 0 < om["auprc"] <= 1 and 0 <= om["precision_at_5pct"] <= 1
+
+
+def test_queue_items_carry_hygiene_flags(client):
+    leaks = client.get(f"/api/{DEMO}/hygiene/issues", params={"issue": "exact_dup"}).json()["items"]
+    sid = leaks[0]["sample_id_i"]
+    items = client.get(f"/api/{DEMO}/queue", params={"q": str(sid)}).json()["items"]
+    item = next(i for i in items if i["sample_id"] == sid)
+    assert "exact_dup" in item["hygiene_issues"]
 
 
 def test_real_use_view_of_benchmark_demo_reports_estimates_only(client):

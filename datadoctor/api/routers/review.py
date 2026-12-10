@@ -46,7 +46,18 @@ def _queue_frame(ctx: RunContext, request: Request) -> pd.DataFrame:
     return Filters.from_request(request).apply(s)
 
 
-def _item(ctx: RunContext, r: Dict[str, Any], truth: bool) -> QueueItem:
+def _hygiene_flags(ctx: RunContext) -> Dict[int, List[str]]:
+    h = ctx.hygiene
+    if h is None or h.empty:
+        return {}
+    out: Dict[int, set] = {}
+    for col in ("sample_id_i", "sample_id_j"):
+        for sid, issue in zip(h[col].astype(int).to_numpy(), h["issue"].astype(str).to_numpy()):
+            out.setdefault(int(sid), set()).add(issue)
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def _item(ctx: RunContext, r: Dict[str, Any], truth: bool, flags: Optional[Dict[int, List[str]]] = None) -> QueueItem:
     text = str(r["text"])
     item = {
         "sample_id": r["sample_id"], "text": text if len(text) <= TEXT_PREVIEW else text[: TEXT_PREVIEW - 1] + "…",
@@ -56,6 +67,7 @@ def _item(ctx: RunContext, r: Dict[str, Any], truth: bool) -> QueueItem:
         "llm_source": r.get("llm_source") or "none", "route_bucket": r["route_bucket"], "fused_score": r.get("fused_score"),
         "fused_rank": r.get("fused_rank"), "u_rrf": r.get("u_rrf"), "decision_status": r["decision_status"],
         "final_label": r.get("final_label"), "final_label_name": _name(ctx, r.get("final_label")),
+        "hygiene_issues": (flags or {}).get(int(r["sample_id"]), []),
     }
     if truth:
         item.update(true_label=r.get("true_label"), true_label_name=r.get("true_label_name"), is_noisy=r.get("is_noisy"))
@@ -73,7 +85,8 @@ def queue(ds: str, request: Request, page: int = 1, page_size: int = Query(50, l
     page_df, total = paginate(s, page=page, page_size=page_size, sort=sort, order=order, allowed_sort=QUEUE_SORTS,
                               default_sort="fused_score")
     truth = shows_truth(request, ctx)
-    return QueuePage(items=[_item(ctx, r, truth) for r in records(page_df)], total=total, page=page, page_size=page_size,
+    flags = _hygiene_flags(ctx)
+    return QueuePage(items=[_item(ctx, r, truth, flags) for r in records(page_df)], total=total, page=page, page_size=page_size,
                      bucket_counts={str(k): int(v) for k, v in base["route_bucket"].value_counts().items()},
                      status_counts={str(k): int(v) for k, v in s["decision_status"].value_counts().items()})
 

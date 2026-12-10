@@ -1,0 +1,80 @@
+@import 'tailwindcss';
+@import './tokens.css';
+
+@theme {
+  --font-sans: 'Inter', 'Source Sans 3', system-ui, sans-serif;
+  --color-page: var(--bg-page);
+  --color-card: var(--bg-card);
+  --color-subtle: var(--bg-subtle);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-ink: var(--text-primary);
+  --color-muted: var(--text-secondary);
+  --color-navy: var(--accent-navy);
+  --color-navy-hover: var(--accent-navy-hover);
+  --color-blue: var(--accent-blue);
+  --color-teal-grey: var(--accent-teal-grey);
+  --color-flag: var(--status-flag);
+  --color-human: var(--status-human);
+  --color-llm: var(--status-llm);
+  --color-clear: var(--status-clear);
+  --color-neutral: var(--status-neutral);
+  --color-flag-text: var(--status-flag-text);
+  --color-human-text: var(--status-human-text);
+  --color-llm-text: var(--status-llm-text);
+  --color-clear-text: var(--status-clear-text);
+  --color-neutral-text: var(--status-neutral-text);
+  --radius-card: var(--radius-card);
+  --radius-button: var(--radius-button);
+  --shadow-card: var(--shadow-card);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: 6px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fade-in {
+    animation: dd-fade 120ms ease-out;
+  }
+}
+@keyframes dd-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.skeleton {
+  background: var(--bg-subtle);
+  border-radius: 6px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton {
+    animation: dd-pulse 1.4s ease-in-out infinite;
+  }
+}
+@keyframes dd-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}

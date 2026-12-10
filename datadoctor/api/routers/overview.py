@@ -142,6 +142,29 @@ def summary(ds: str, request: Request) -> Summary:
         tr = s[s["split"] == "train"]
         out.true_noise_rate = float(tr["is_noisy"].astype(bool).mean()) if len(tr) else None
         out.injected_noise = demo.get("noise")
+        out.oracle_metrics = _oracle_metrics(tr)
+    return out
+
+
+def _oracle_metrics(train: pd.DataFrame) -> Dict[str, Any]:
+    """Detection quality of the fused score against the true labels (Benchmark view only, brief B3.13)."""
+    from sklearn.metrics import average_precision_score, roc_auc_score
+
+    sc = train[train["scored"].astype(bool)]
+    y = sc["is_noisy"].astype(bool).to_numpy()
+    score = sc["fused_score"].to_numpy(dtype=np.float64)
+    out: Dict[str, Any] = {"n_scored": int(len(sc)), "n_noisy": int(y.sum())}
+    if len(sc) == 0 or y.all() or not y.any():
+        return {**out, "auroc": None, "auprc": None}
+    out["auroc"] = float(roc_auc_score(y, score))
+    out["auprc"] = float(average_precision_score(y, score))
+    order = np.argsort(-score, kind="mergesort")
+    for label, k in (("1pct", max(1, int(round(0.01 * len(sc))))), ("5pct", max(1, int(round(0.05 * len(sc))))),
+                     ("num_errors", int(y.sum()))):
+        hits = int(y[order[:k]].sum())
+        out[f"precision_at_{label}"] = hits / k
+        out[f"recall_at_{label}"] = hits / int(y.sum())
+        out[f"k_at_{label}"] = k
     return out
 
 

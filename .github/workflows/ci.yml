@@ -43,3 +43,7 @@ jobs:
       - run: npm ci
       - name: Generated API types match frontend/openapi.json
         run: npm run check:types
+      - name: Lint and typecheck
+        run: npm run lint && npm run typecheck
+      - name: Unit tests
+        run: npm test

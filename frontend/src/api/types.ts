@@ -1838,6 +1838,11 @@ export interface components {
             given_label: number;
             /** Given Label Name */
             given_label_name: string;
+            /**
+             * Hygiene Issues
+             * @default []
+             */
+            hygiene_issues: string[];
             /** Is Noisy */
             is_noisy?: boolean | null;
             /** Llm Source */
@@ -2181,6 +2186,10 @@ export interface components {
             n_train: number;
             /** Oof Folds */
             oof_folds?: number | null;
+            /** Oracle Metrics */
+            oracle_metrics?: {
+                [key: string]: unknown;
+            } | null;
             /** Rare Classes */
             rare_classes: {
                 [key: string]: number;
