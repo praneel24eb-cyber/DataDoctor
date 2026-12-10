@@ -76,6 +76,9 @@ class ColumnSuggestion:
     label_col: Optional[str] = None
     split_col: Optional[str] = None
     id_col: Optional[str] = None
+    # Offered, never applied automatically: two adjacent long text columns
+    # (e.g. title + description) that the user may choose to join as the text.
+    text_join: Optional[List[str]] = None
     reasons: Dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -134,6 +137,8 @@ class ValidationReport:
     max_tokens: int = MAX_TOKENS
     token_count_method: str = "none"
     split_counts: Dict[str, int] = field(default_factory=dict)
+    header_row: Optional[bool] = None
+    text_columns: List[str] = field(default_factory=list)
     has_labels: bool = True
     can_audit_labels: bool = False
     blocking_reason: Optional[str] = None
@@ -197,9 +202,61 @@ def sniff_delimiter(text: str, preferred: str = ",") -> str:
     return best[3] if best is not None else preferred
 
 
-def _read_delimited(text: str, delimiter: str, warnings: List[str]) -> pd.DataFrame:
+_NUMBER = re.compile(r"^[+-]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?$")
+_IDENTIFIER = re.compile(r"^[^\W\d][\w .()/#-]{0,29}$")
+
+
+def detect_header(text: str, delimiter: str) -> Tuple[bool, str]:
+    """Decide whether the first row of a delimited file is a header.
+
+    The heuristic leads: a first row holding a number, a long sentence, or a
+    value that recurs in its column below is data. A first row of short,
+    distinct, name-like fields is a header. Only when neither applies is
+    ``csv.Sniffer().has_header`` consulted (on its own it misreads typical
+    text/label files, whose columns are variable-length strings).
+    """
+    lines = text.splitlines()[:200]
+    sample = "\n".join(lines)
     try:
-        return pd.read_csv(io.StringIO(text), sep=delimiter)
+        rows = [r for r in csv.reader(io.StringIO(sample), delimiter=delimiter) if any(f.strip() for f in r)]
+    except csv.Error:
+        return True, "unreadable sample; assumed a header row"
+    if len(rows) < 2:
+        return True, "single row; assumed a header row"
+    first, rest = [f.strip() for f in rows[0]], rows[1:]
+    for j, value in enumerate(first):
+        if not value:
+            continue
+        if _NUMBER.match(value):
+            return False, f"first row has a number ({value!r})"
+        if len(value) > 50 and len(value.split()) >= 6:
+            return False, "first row has a long text value"
+        below = [r[j].strip() for r in rest if len(r) > j]
+        if below.count(value) >= 2:
+            return False, f"first-row value {value!r} repeats in its column"
+    if all(_IDENTIFIER.match(v) for v in first if v) and len(set(first)) == len(first):
+        return True, "first row holds short, distinct column names"
+    try:
+        return bool(csv.Sniffer().has_header(sample)), "csv.Sniffer"
+    except csv.Error:
+        return True, "assumed a header row"
+
+
+def _read_delimited(text: str, delimiter: str, warnings: List[str], details: Optional[Dict[str, Any]] = None) -> pd.DataFrame:
+    details = details if details is not None else {}
+    override = details.get("header_override")
+    if override is None:
+        has_header, reason = detect_header(text, delimiter)
+    else:
+        has_header, reason = bool(override), "set by the user"
+    details["header"] = has_header
+    details["header_reason"] = reason
+    kwargs: Dict[str, Any] = {"sep": delimiter}
+    if not has_header:
+        kwargs["header"] = None
+        warnings.append(f"No header row detected ({reason}); columns were named col_0, col_1, ...")
+    try:
+        df = pd.read_csv(io.StringIO(text), **kwargs)
     except pd.errors.EmptyDataError as exc:
         raise InputError("The file is empty.") from exc
     except pd.errors.ParserError:
@@ -209,12 +266,14 @@ def _read_delimited(text: str, delimiter: str, warnings: List[str]) -> pd.DataFr
             skipped.append(1)
             return None
 
-        df = pd.read_csv(io.StringIO(text), sep=delimiter, engine="python", on_bad_lines=_skip)
+        df = pd.read_csv(io.StringIO(text), engine="python", on_bad_lines=_skip, **kwargs)
         warnings.append(
             f"{len(skipped)} malformed line(s) had the wrong number of fields and were skipped. "
             "Quote text that contains the delimiter to keep those rows."
         )
-        return df
+    if not has_header:
+        df.columns = [f"col_{i}" for i in range(df.shape[1])]
+    return df
 
 
 def _read_json(text: str) -> pd.DataFrame:
@@ -473,11 +532,11 @@ def _parse_bytes(raw: bytes, suffix: str, warnings: List[str], details: Dict[str
         df, fmt = _parse_text_lines(text, warnings, details)
     elif suffix in {".tsv", ".tab"}:
         details["delimiter"] = "\t"
-        df, fmt = _read_delimited(text, "\t", warnings), "tsv"
+        df, fmt = _read_delimited(text, "\t", warnings, details), "tsv"
     elif suffix == ".csv":
         delim = sniff_delimiter(text, preferred=",")
         details["delimiter"] = delim
-        df = _read_delimited(text, delim, warnings)
+        df = _read_delimited(text, delim, warnings, details)
         fmt = "csv" if delim != "\t" else "tsv"
     else:
         stripped = text.lstrip()
@@ -488,7 +547,7 @@ def _parse_bytes(raw: bytes, suffix: str, warnings: List[str], details: Dict[str
         else:
             delim = sniff_delimiter(text, preferred=",")
             details["delimiter"] = delim
-            df, fmt = _read_delimited(text, delim, warnings), "csv"
+            df, fmt = _read_delimited(text, delim, warnings, details), "csv"
     bad = df.attrs.pop("dd_bad_lines", None)
     if bad:
         warnings.append(f"{len(bad)} line(s) were not valid JSON objects and were skipped (first: line {bad[0]}).")
@@ -531,13 +590,16 @@ def _clean_columns(df: pd.DataFrame, warnings: List[str]) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 
-def inspect_file(path: str | Path) -> FileInspection:
-    """Detect the format and encoding, parse the file and suggest a column mapping."""
+def inspect_file(path: str | Path, *, header: Optional[bool] = None) -> FileInspection:
+    """Detect the format and encoding, parse the file and suggest a column mapping.
+
+    ``header`` overrides header-row detection for CSV/TSV files (None = detect).
+    """
     path = Path(path)
     if not path.exists():
         raise InputError(f"File not found: {path}")
     warnings: List[str] = []
-    details: Dict[str, Any] = {}
+    details: Dict[str, Any] = {} if header is None else {"header_override": bool(header)}
     if path.is_dir():
         df = _read_folder(path, warnings, details)
         fmt, encoding = "folder", (details.get("encodings") or [None])[0]
@@ -546,6 +608,7 @@ def inspect_file(path: str | Path) -> FileInspection:
         df, fmt, encoding = _parse_bytes(raw, path.suffix.lower(), warnings, details)
         if fmt == "folder_zip":
             encoding = (details.get("encodings") or [None])[0]
+    details.pop("header_override", None)
     df = _clean_columns(df, warnings)
     if df.empty or len(df.columns) == 0:
         raise InputError("No rows could be read from the file.")
@@ -582,6 +645,40 @@ def _hint_rank(name: str, hints: Sequence[str]) -> int:
     return 2
 
 
+def _is_long_text(series: pd.Series, n: int) -> bool:
+    strings = _string_values(series)
+    if len(strings) < 0.9 * max(1, series.notna().sum()) or strings.empty:
+        return False
+    return float(strings.str.len().mean()) >= 20 and strings.nunique() >= 0.8 * n
+
+
+def _adjacent_text_pair(df: pd.DataFrame, columns: List[str], text_col: str) -> Optional[List[str]]:
+    """The text column plus an adjacent long, mostly-unique text column, in file order."""
+    n = len(df)
+    if n < 2 or not _is_long_text(df[text_col], n):
+        return None
+    i = columns.index(text_col)
+    for j in (i - 1, i + 1):
+        if 0 <= j < len(columns) and _is_long_text(df[columns[j]], n):
+            return [columns[min(i, j)], columns[max(i, j)]]
+    return None
+
+
+def join_text_columns(df: pd.DataFrame, columns: Sequence[str], sep: str = " ") -> Tuple[pd.DataFrame, str]:
+    """Add one text column joining ``columns`` (missing parts skipped). Returns (frame, new column name)."""
+    missing = [c for c in columns if c not in df.columns]
+    if missing:
+        raise InputError(f"Cannot join text columns {missing}: not in the file. Available columns: {list(map(str, df.columns))}")
+    if len(columns) < 2:
+        raise InputError("Joining text needs at least two columns.")
+    name = " + ".join(columns)
+    parts = df[list(columns)].astype(object).where(df[list(columns)].notna(), "")
+    joined = parts.astype(str).apply(lambda row: sep.join(p.strip() for p in row if p.strip()), axis=1)
+    out = df.copy()
+    out[name] = joined
+    return out, name
+
+
 def suggest_columns(df: pd.DataFrame) -> ColumnSuggestion:
     """Suggest text, label, split and id columns (the user can always override)."""
     n = len(df)
@@ -604,6 +701,12 @@ def suggest_columns(df: pd.DataFrame) -> ColumnSuggestion:
     if text_scores:
         s.text_col = max(text_scores)[2]
         s.reasons["text_col"] = "string column with the longest average length"
+        s.text_join = _adjacent_text_pair(df, columns, s.text_col)
+        if s.text_join:
+            s.reasons["text_join"] = (
+                f"'{s.text_join[0]}' and '{s.text_join[1]}' are adjacent long text columns "
+                "(like title + description); you can choose to join them as the text"
+            )
 
     max_card = max(MIN_CLASSES, min(100, n // 5))
     label_cands = []
@@ -684,6 +787,7 @@ def prepare_labelled_frame(
     encoding: Optional[str] = None,
     count_tokens: bool = True,
     backbone_id: str = "minilm_l6",
+    join_text_cols: Optional[Sequence[str]] = None,
 ) -> Tuple[pd.DataFrame, ValidationReport]:
     """Clean a parsed frame under a column mapping and report what changed.
 
@@ -691,7 +795,13 @@ def prepare_labelled_frame(
     added; rows with empty text or (when labelled) a missing label are removed.
     Never raises for data problems: they go in the report, and
     ``report.can_audit_labels`` says whether a label audit is possible.
+    With ``join_text_cols`` the text is those columns joined with a space, in a
+    new column named ``"a + b"`` (``text_col`` is then ignored).
     """
+    text_columns = [text_col]
+    if join_text_cols:
+        df, text_col = join_text_columns(df, join_text_cols)
+        text_columns = list(join_text_cols)
     for col, role in ((text_col, "text"), (label_col, "label"), (split_col, "split"), (id_col, "id"), (true_label_col, "clean label")):
         if col is not None and col not in df.columns:
             raise InputError(f"The {role} column {col!r} is not in the file. Available columns: {list(map(str, df.columns))}")
@@ -700,7 +810,9 @@ def prepare_labelled_frame(
 
     work = df.copy()
     work[SOURCE_ROW_COL] = np.arange(len(work), dtype=np.int64)
-    report = ValidationReport(rows_read=int(len(work)), rows_kept=0, encoding=encoding, has_labels=label_col is not None)
+    report = ValidationReport(
+        rows_read=int(len(work)), rows_kept=0, encoding=encoding, has_labels=label_col is not None, text_columns=text_columns
+    )
     warnings = report.warnings
 
     texts = work[text_col]
@@ -798,6 +910,7 @@ def validate_mapping(inspection: FileInspection, text_col: str, label_col: Optio
     """Validation report for a mapping, without keeping the cleaned frame."""
     _, report = prepare_labelled_frame(inspection.dataframe, text_col, label_col, encoding=inspection.encoding, **kwargs)
     report.warnings = list(inspection.warnings) + report.warnings
+    report.header_row = inspection.details.get("header")
     return report
 
 
@@ -814,7 +927,9 @@ __all__ = [
     "ValidationReport",
     "count_long_texts",
     "decode_bytes",
+    "detect_header",
     "inspect_file",
+    "join_text_columns",
     "prepare_labelled_frame",
     "sniff_delimiter",
     "suggest_columns",

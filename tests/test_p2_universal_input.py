@@ -33,6 +33,7 @@ EXPECTED = {
     "messy.csv": ("csv", "text", "label", None, None),
     "numeric_labels.csv": ("csv", "content", "target", None, None),
     "splits_val_dev.csv": ("csv", "text", "label", "split", None),
+    "ag_news_style.csv": ("csv", "col_2", "col_0", None, None),
 }
 LABELLED = [name for name, exp in EXPECTED.items() if exp[2] is not None]
 
@@ -320,3 +321,146 @@ def test_numeric_label_class_names_through_the_service():
     ins = service.inspect_file(FIXTURE_INPUTS / "numeric_labels.csv")
     art = service.load_dataset(ins, service.suggested_mapping(ins), service.AuditSettings())
     assert art.class_names == ["0", "1", "2"] and len(art.sample_ids) == 43
+
+
+# ---------------------------------------------------------------------------
+# Headerless CSV/TSV and joined text (pre-P3 fix)
+# ---------------------------------------------------------------------------
+
+
+def test_headered_fixtures_keep_their_header():
+    for name in ("clean.csv", "semicolon.csv", "cp1252_accents.csv", "tabbed.tsv", "unlabelled.csv", "messy.csv",
+                 "numeric_labels.csv", "splits_val_dev.csv"):
+        ins = inspect_file(FIXTURE_INPUTS / name)
+        assert ins.details["header"] is True, (name, ins.details["header_reason"])
+        assert not any(c.startswith("col_") for c in ins.dataframe.columns), name
+
+
+def test_ag_news_style_headerless_csv():
+    ins = inspect_file(FIXTURE_INPUTS / "ag_news_style.csv")
+    assert ins.details["header"] is False and "number" in ins.details["header_reason"]
+    assert list(ins.dataframe.columns) == ["col_0", "col_1", "col_2"]
+    assert len(ins.dataframe) == 45  # the first row is data, not swallowed as a header
+    s = ins.suggestion
+    assert (s.text_col, s.label_col) == ("col_2", "col_0")
+    assert s.text_join == ["col_1", "col_2"] and "join" in s.reasons["text_join"]
+    report = service.validate_input(ins, service.suggested_mapping(ins))
+    assert report.header_row is False
+    assert any("No header row detected" in w for w in report.warnings)
+    assert set(report.class_counts) == {"1", "2", "3"}
+    assert report.text_columns == ["col_2"]  # the join is offered, not applied
+
+
+def test_text_join_is_explicit_and_visible(fake_extractor, tmp_path):
+    ins = inspect_file(FIXTURE_INPUTS / "ag_news_style.csv")
+    plain = service.suggested_mapping(ins)
+    assert plain.text_join is None and plain.effective_text_col == "col_2"
+    joined = service.suggested_mapping(ins, text_join=["col_1", "col_2"])
+    assert joined.effective_text_col == "col_1 + col_2"
+    report = service.validate_input(ins, joined)
+    assert report.text_columns == ["col_1", "col_2"] and report.can_audit_labels
+    result = service.run_audit(FIXTURE_INPUTS / "ag_news_style.csv", joined, service.AuditSettings(llm_provider="none"),
+                               runs_dir=tmp_path / "runs", cache_dir=tmp_path / "cache")
+    assert result.run["column_mapping"]["text_join"] == ["col_1", "col_2"]
+    first = service.load_run(result.run_dir).scores["text"].iloc[0]
+    row = ins.dataframe.iloc[0]
+    assert first == f"{row['col_1']} {row['col_2']}"
+    plain_run = service.run_audit(FIXTURE_INPUTS / "ag_news_style.csv", plain, service.AuditSettings(llm_provider="none"),
+                                  runs_dir=tmp_path / "runs", cache_dir=tmp_path / "cache")
+    assert plain_run.run_id != result.run_id
+
+
+def test_join_text_columns_skips_missing_parts():
+    df = pd.DataFrame({"title": ["A title", None, "Only title"], "body": ["A body", "Only body", None]})
+    out, name = universal.join_text_columns(df, ["title", "body"])
+    assert name == "title + body"
+    assert out[name].tolist() == ["A title A body", "Only body", "Only title"]
+    with pytest.raises(InputError, match="not in the file"):
+        universal.join_text_columns(df, ["title", "nope"])
+
+
+def test_headerless_tsv_and_header_override(tmp_path):
+    p = tmp_path / "pairs.tsv"
+    p.write_text("".join(f"{['pos', 'neg'][i % 2]}\tThis review number {i} says the product was fine overall\n" for i in range(30)),
+                 encoding="utf-8")
+    ins = inspect_file(p)
+    assert ins.details["header"] is False
+    assert (ins.suggestion.text_col, ins.suggestion.label_col) == ("col_1", "col_0")
+    forced = inspect_file(p, header=True)
+    assert forced.details["header"] is True and len(forced.dataframe) == 29
+    assert forced.details["header_reason"] == "set by the user"
+    assert inspect_file(FIXTURE_INPUTS / "clean.csv", header=False).dataframe.iloc[0].tolist() == ["id", "text", "label"]
+
+
+@pytest.mark.parametrize(
+    "first_row,expected",
+    [
+        ("text,label", True),            # short distinct names
+        ("Review Text,Rating", True),
+        ("3,Some title", False),         # number
+        ("sport,The striker scored", False),  # value repeats in its column below
+    ],
+)
+def test_detect_header_heuristic(first_row, expected):
+    body = "\n".join(f"sport,The striker scored goal {i} in the match" for i in range(10))
+    has_header, _ = universal.detect_header(f"{first_row}\n{body}\n", ",")
+    assert has_header is expected
+
+
+# ---------------------------------------------------------------------------
+# Named-dataset hygiene shortcut (restored)
+# ---------------------------------------------------------------------------
+
+
+def _tiny_ag_news(subsample_train=None, seed=42, **_):
+    from datadoctor.io.loaders import load_from_dataframe
+
+    texts = [f"World story {i} about a summit" for i in range(12)] + [f"Sports story {i} about a match" for i in range(12)]
+    texts[5] = texts[0]  # an exact duplicate
+    df = pd.DataFrame({"text": texts, "label": ["World"] * 12 + ["Sports"] * 12, "split": (["train"] * 9 + ["test"] * 3) * 2})
+    art = load_from_dataframe(df, "text", "label", split_col="split", dataset_name="ag_news")
+    art.meta["subsample_requested"] = subsample_train
+    return art
+
+
+def test_cli_hygiene_ag_news_still_resolves(monkeypatch, fake_extractor, tmp_path):
+    from typer.testing import CliRunner
+
+    from datadoctor.cli import app
+    from datadoctor.io import loaders
+
+    calls = []
+
+    def fake_load(subsample_train=None, seed=42, **kw):
+        calls.append(subsample_train)
+        return _tiny_ag_news(subsample_train, seed)
+
+    monkeypatch.setattr(loaders, "load_ag_news", fake_load)
+    out_csv = tmp_path / "reports" / "hygiene_ag_news.csv"
+    res = CliRunner().invoke(app, ["hygiene", "ag_news", "--subsample", "1000", "--output", str(out_csv), "--cache-dir", str(tmp_path / "c")])
+    assert res.exit_code == 0, res.output
+    assert calls == [1000]
+    assert "n_exact_duplicate_pairs" in res.output
+    hyg = pd.read_csv(out_csv)
+    assert list(hyg.columns)[:4] == ["issue", "group_id", "i", "j"] and (hyg["issue"] == "exact_dup").any()
+    assert fake_extractor.calls == ["minilm_l6"]
+
+    default = CliRunner().invoke(app, ["hygiene", "ag_news", "--cache-dir", str(tmp_path / "c")])
+    assert default.exit_code == 0 and calls[-1] == 500  # the old default subsample
+    full = CliRunner().invoke(app, ["hygiene", "ag_news", "--subsample", "0", "--cache-dir", str(tmp_path / "c")])
+    assert full.exit_code == 0 and calls[-1] is None
+
+    unknown = CliRunner().invoke(app, ["hygiene", "cifar10"])
+    assert unknown.exit_code == 1 and "known dataset name" in unknown.output and "Traceback" not in unknown.output
+
+
+def test_cli_hygiene_file_path_and_output(fake_extractor, tmp_path):
+    from typer.testing import CliRunner
+
+    from datadoctor.cli import app
+
+    out_csv = tmp_path / "h.csv"
+    res = CliRunner().invoke(app, ["hygiene", str(FIXTURE_INPUTS / "unlabelled.csv"), "--output", str(out_csv),
+                                   "--runs-dir", str(tmp_path / "runs"), "--cache-dir", str(tmp_path / "c")])
+    assert res.exit_code == 0, res.output
+    assert (pd.read_csv(out_csv)["issue"] == "exact_dup").sum() == 6

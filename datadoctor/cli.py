@@ -8,6 +8,13 @@ app = typer.Typer(help="DataDoctor: Multi-View Label-Error Detection & Hygiene C
 console = Console()
 
 
+def _split_cols(value: Optional[str]) -> Optional[list]:
+    """'a,b' -> ['a', 'b'] for --join-text (None stays None)."""
+    if not value:
+        return None
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
 @app.command()
 def info():
     """Prints DataDoctor library information and environment status."""
@@ -24,6 +31,8 @@ def audit(
     label_col: Optional[str] = typer.Option(None, help="Observed-label column (default: auto-suggested)."),
     split_col: Optional[str] = typer.Option(None, help="Train/test split column (default: auto-suggested). Without one every row is audited."),
     id_col: Optional[str] = typer.Option(None, help="Id column, kept for traceability (default: auto-suggested)."),
+    join_text: Optional[str] = typer.Option(None, help="Join these comma-separated columns as the text, e.g. title,description."),
+    header: Optional[bool] = typer.Option(None, "--header/--no-header", help="Force header-row detection for CSV/TSV (default: auto)."),
     true_label_col: Optional[str] = typer.Option(None, help="Clean-label column (benchmark mode only; ignored in real-use)."),
     mode: Literal["benchmark", "real-use"] = typer.Option(
         "real-use", help="benchmark exposes latent labels for evaluation; real-use never stores them."
@@ -71,16 +80,16 @@ def audit(
                 confirm_live=confirm_live, progress_cb=_progress,
             )
         elif Path(dataset).exists():
-            inspection = service.inspect_file(dataset)
+            inspection = service.inspect_file(dataset, header=header)
             mapping = service.suggested_mapping(
                 inspection, text_col=text_col, label_col=label_col, split_col=split_col, id_col=id_col,
-                true_label_col=true_label_col,
+                true_label_col=true_label_col, text_join=_split_cols(join_text),
             )
             if not mapping.label_col:
                 console.print("[bold red]No label column found.[/bold red] Pass --label-col, or run `datadoctor hygiene` for a duplicate/leakage scan.")
                 raise typer.Exit(code=1)
             console.print(
-                f"Format: {inspection.format} (encoding {inspection.encoding or 'n/a'}); text column '{mapping.text_col}', "
+                f"Format: {inspection.format} (encoding {inspection.encoding or 'n/a'}); text column '{mapping.effective_text_col}', "
                 f"label column '{mapping.label_col}'"
                 + (f", split column '{mapping.split_col}'" if mapping.split_col else "")
             )
@@ -122,19 +131,27 @@ def inspect(
     label_col: Optional[str] = typer.Option(None, help="Override the suggested label column."),
     split_col: Optional[str] = typer.Option(None, help="Override the suggested split column."),
     id_col: Optional[str] = typer.Option(None, help="Override the suggested id column."),
+    join_text: Optional[str] = typer.Option(None, help="Join these comma-separated columns as the text, e.g. title,description."),
+    header: Optional[bool] = typer.Option(None, "--header/--no-header", help="Force header-row detection for CSV/TSV (default: auto)."),
 ):
     """Show the detected format, suggested columns and validation report, without auditing."""
     from datadoctor import service
 
     try:
-        inspection = service.inspect_file(dataset)
-        mapping = service.suggested_mapping(inspection, text_col=text_col, label_col=label_col, split_col=split_col, id_col=id_col)
+        inspection = service.inspect_file(dataset, header=header)
+        mapping = service.suggested_mapping(
+            inspection, text_col=text_col, label_col=label_col, split_col=split_col, id_col=id_col, text_join=_split_cols(join_text)
+        )
         report = service.validate_input(inspection, mapping)
     except service.AuditError as exc:
         console.print(f"[bold red]Cannot read {dataset}:[/bold red] {exc}")
         raise typer.Exit(code=1)
 
     console.print(f"[bold]{inspection.path.name}[/bold]: {inspection.format}, encoding {inspection.encoding or 'n/a'}, {report.rows_read} rows")
+    if "header" in inspection.details:
+        console.print(
+            f"Header row: {'yes' if inspection.details['header'] else 'no header row detected'} ({inspection.details['header_reason']})"
+        )
     table = Table(title="Columns")
     table.add_column("Role", style="cyan")
     table.add_column("Column", style="magenta")
@@ -144,6 +161,13 @@ def inspect(
         value = getattr(mapping, role)
         table.add_row(role.replace("_col", ""), str(value) if value else "-", reasons.get(role, "your choice") if value else "")
     console.print(table)
+    if mapping.text_join:
+        console.print(f"Text: joining {' + '.join(mapping.text_join)} (your choice)")
+    elif inspection.suggestion.text_join:
+        cols = inspection.suggestion.text_join
+        console.print(
+            f"[cyan]Option:[/cyan] {inspection.suggestion.reasons['text_join']}. To do so: --join-text {','.join(cols)}"
+        )
     console.print(f"Rows kept: {report.rows_kept} (dropped {report.dropped_empty_text} empty text, {report.dropped_missing_label} missing label)")
     if report.class_counts:
         console.print(f"Classes ({report.n_classes}): " + ", ".join(f"{k}={v}" for k, v in report.class_counts.items()))
@@ -160,17 +184,46 @@ def inspect(
 
 @app.command()
 def hygiene(
-    dataset: str = typer.Argument(..., help="File, folder or zip (labels not needed)."),
+    dataset: str = typer.Argument(..., help="File, folder or zip (labels not needed), or a dataset name: 'ag_news'."),
     text_col: Optional[str] = typer.Option(None, help="Text column (default: auto-suggested)."),
     split_col: Optional[str] = typer.Option(None, help="Optional train/test split column."),
+    join_text: Optional[str] = typer.Option(None, help="Join these comma-separated columns as the text, e.g. title,description."),
+    header: Optional[bool] = typer.Option(None, "--header/--no-header", help="Force header-row detection for CSV/TSV (default: auto)."),
+    subsample: Optional[int] = typer.Option(500, help="Named datasets only: stratified train subsample (0 = full train split)."),
+    output: Optional[str] = typer.Option(None, help="Also write the hygiene issue rows to this CSV."),
     runs_dir: Optional[str] = typer.Option(None, help="Where run directories go (default: runs/ or DATADOCTOR_RUNS_DIR)."),
     cache_dir: Optional[str] = typer.Option(None, help="Shared embedding cache (default: DATADOCTOR_CACHE_DIR or .cache/embeddings)."),
 ):
     """Scan for exact duplicates, near-duplicates and train/test leakage (no labels needed)."""
+    import shutil
+
     from datadoctor import service
 
     try:
-        result = service.run_hygiene_only(dataset, text_col, split_col=split_col, runs_dir=runs_dir, cache_dir=cache_dir)
+        if dataset in service.NAMED_HYGIENE_DATASETS and not Path(dataset).exists():
+            _, report = service.scan_named_dataset_hygiene(dataset, subsample=subsample, cache_dir=cache_dir)
+            summary = report.summary
+            if output:
+                Path(output).parent.mkdir(parents=True, exist_ok=True)
+                report.to_dataframe().to_csv(output, index=False)
+                console.print(f"Saved hygiene issue rows to {output}")
+            run_dir = None
+        elif not Path(dataset).exists():
+            names = ", ".join(service.NAMED_HYGIENE_DATASETS)
+            console.print(f"[bold red]{dataset} is not a file, folder or zip, nor a known dataset name ({names}).[/bold red]")
+            raise typer.Exit(code=1)
+        else:
+            inspection = service.inspect_file(dataset, header=header)
+            result = service.run_hygiene_only(
+                dataset, text_col, split_col=split_col, text_join=_split_cols(join_text),
+                runs_dir=runs_dir, cache_dir=cache_dir, inspection=inspection,
+            )
+            summary = result.run["hygiene_summary"]
+            run_dir = result.run_dir
+            if output:
+                Path(output).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(run_dir / "hygiene.csv", output)
+                console.print(f"Saved hygiene issue rows to {output}")
     except service.AuditError as exc:
         console.print(f"[bold red]Cannot scan {dataset}:[/bold red] {exc}")
         raise typer.Exit(code=1)
@@ -178,11 +231,11 @@ def hygiene(
     table = Table(title=f"Hygiene Report: {Path(dataset).name}")
     table.add_column("Hygiene Metric", style="cyan")
     table.add_column("Count", style="magenta")
-    for k, v in result.run["hygiene_summary"].items():
-        if not isinstance(v, dict):
-            table.add_row(k, str(v))
+    for k, v in summary.items():
+        table.add_row(k, str(v))
     console.print(table)
-    console.print(f"[bold green]Run directory: {result.run_dir}[/bold green]")
+    if run_dir is not None:
+        console.print(f"[bold green]Run directory: {run_dir}[/bold green]")
 
 
 @app.command()

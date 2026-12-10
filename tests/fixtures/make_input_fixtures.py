@@ -9,6 +9,7 @@ check format detection and column auto-suggestion.
 
 from __future__ import annotations
 
+import csv
 import io
 import json
 import zipfile
@@ -135,6 +136,19 @@ def main() -> None:
     num["target"] = num["target"].map({c: i for i, c in enumerate(CLASSES)}).astype("float")
     num.loc[[8, 9], "target"] = None
     num.to_csv(OUT / "numeric_labels.csv", index=False, lineterminator="\n")
+
+    # Shaped like the original AG News CSV: no header, every field quoted,
+    # "class id","title","description", with the source's literal backslashes.
+    ag_rows = []
+    for i, (t, lab) in enumerate(corpus(45)):
+        subj, verb, _ = WORDS[lab]
+        k = i // 3
+        title = f"{subj[k % 7]} {verb[(k * 3 + 1) % 7]} (Wire {k})"
+        desc = f"WIRE - {t} Analysts said the\\news was widely expected, {k} people familiar with it said."
+        ag_rows.append([str(CLASSES.index(lab) + 1), title, desc])
+    buf_ag = io.StringIO()
+    csv.writer(buf_ag, quoting=csv.QUOTE_ALL, lineterminator="\n").writerows(ag_rows)
+    (OUT / "ag_news_style.csv").write_text(buf_ag.getvalue(), encoding="utf-8", newline="\n")
 
     sp = frame(60)
     sp["split"] = ["train", "train", "train", "train", "val", "train", "dev", "train", "test", "train"] * 6

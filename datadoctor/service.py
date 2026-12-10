@@ -87,6 +87,13 @@ class ColumnMapping:
     split_col: Optional[str] = None
     id_col: Optional[str] = None
     true_label_col: Optional[str] = None
+    # Explicit opt-in: audit these columns joined with a space as the text
+    # (e.g. ["title", "description"]); text_col is then ignored.
+    text_join: Optional[List[str]] = None
+
+    @property
+    def effective_text_col(self) -> str:
+        return " + ".join(self.text_join) if self.text_join else self.text_col
 
 
 @dataclass
@@ -258,9 +265,12 @@ def _versions() -> Dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-def inspect_file(path: str | Path) -> FileInspection:
-    """Detect format and encoding, parse the file and suggest a column mapping (P2)."""
-    return universal.inspect_file(path)
+def inspect_file(path: str | Path, *, header: Optional[bool] = None) -> FileInspection:
+    """Detect format, encoding and header row, parse the file and suggest a column mapping (P2).
+
+    ``header`` overrides header-row detection for CSV/TSV (None = detect).
+    """
+    return universal.inspect_file(path, header=header)
 
 
 def suggested_mapping(inspection: FileInspection, **overrides: Optional[str]) -> ColumnMapping:
@@ -286,6 +296,7 @@ def validate_input(inspection: FileInspection, mapping: ColumnMapping, settings:
         id_col=mapping.id_col,
         true_label_col=mapping.true_label_col if settings.mode == "benchmark" else None,
         backbone_id=settings.backbone_a,
+        join_text_cols=mapping.text_join,
     )
 
 
@@ -327,8 +338,10 @@ def load_dataset(
         true_label_col=true_label_col,
         encoding=inspection.encoding,
         backbone_id=settings.backbone_a,
+        join_text_cols=mapping.text_join,
     )
     report.warnings = list(inspection.warnings) + report.warnings
+    report.header_row = inspection.details.get("header")
     if not report.can_audit_labels:
         raise AuditError(report.blocking_reason or "This file cannot be audited.")
     if settings.max_rows is not None and len(df) > settings.max_rows:
@@ -338,7 +351,7 @@ def load_dataset(
     try:
         artifact = load_from_dataframe(
             df,
-            text_col=mapping.text_col,
+            text_col=mapping.effective_text_col,
             label_col=mapping.label_col,
             split_col=universal.SPLIT_COL,
             true_label_col=true_label_col,
@@ -816,6 +829,7 @@ def run_hygiene_only(
     text_col: Optional[str] = None,
     *,
     split_col: Optional[str] = None,
+    text_join: Optional[List[str]] = None,
     backbone_a: str = "minilm_l6",
     runs_dir: Optional[str | Path] = None,
     cache_dir: Optional[str | Path] = None,
@@ -836,7 +850,7 @@ def run_hygiene_only(
         raise AuditError("No text column found. Choose the column that holds the text.")
     if split_col is None and inspection.suggestion.split_col and inspection.suggestion.label_col is None:
         split_col = inspection.suggestion.split_col
-    mapping = ColumnMapping(text_col=text_col, label_col=None, split_col=split_col)
+    mapping = ColumnMapping(text_col=text_col, label_col=None, split_col=split_col, text_join=text_join)
     settings = AuditSettings(backbone_a=backbone_a, llm_provider="none")
     run_id = compute_run_id(inspection.sha256, mapping, settings) + "h"
     runs_root = Path(runs_dir) if runs_dir is not None else default_runs_dir()
@@ -848,9 +862,11 @@ def run_hygiene_only(
 
     def _parse() -> tuple[pd.DataFrame, ValidationReport]:
         frame, rep = universal.prepare_labelled_frame(
-            inspection.dataframe, text_col, None, split_col=split_col, encoding=inspection.encoding, backbone_id=backbone_a
+            inspection.dataframe, text_col, None, split_col=split_col, encoding=inspection.encoding, backbone_id=backbone_a,
+            join_text_cols=text_join,
         )
         rep.warnings = list(inspection.warnings) + rep.warnings
+        rep.header_row = inspection.details.get("header")
         if rep.blocking_reason and rep.blocking_reason.startswith("The split column"):
             raise AuditError(rep.blocking_reason)
         if frame.empty:
@@ -858,7 +874,7 @@ def run_hygiene_only(
         return frame, rep
 
     df, report = _stage(progress, timings, "parse", _parse, "Parsing input")
-    texts = df[text_col].astype(str).tolist()
+    texts = df[mapping.effective_text_col].astype(str).tolist()
     n = len(texts)
     artifact = DatasetArtifact(
         dataset_name=inspection.path.stem,
@@ -917,6 +933,36 @@ def run_hygiene_only(
         shutil.rmtree(staging, ignore_errors=True)
         raise
     return AuditResult(run_id=run_id, run_dir=final_dir, reused=False, run=run)
+
+
+NAMED_HYGIENE_DATASETS = ("ag_news",)
+
+
+def scan_named_dataset_hygiene(
+    name: str,
+    *,
+    subsample: Optional[int] = 500,
+    seed: int = 42,
+    cache_dir: Optional[str | Path] = None,
+    backbone_a: str = "minilm_l6",
+):
+    """Hygiene scan of a named benchmark dataset (research WP7), train + test.
+
+    ``subsample`` is the stratified train subsample (None or 0 = the full train
+    split). Embeddings come from the shared cache under the research
+    namespace, so the 20k benchmark subsample reuses the grid's cache.
+    Returns ``(artifact, HygieneReport)``.
+    """
+    from datadoctor.hygiene.scanner import scan_dataset_hygiene
+
+    if name != "ag_news":
+        raise AuditError(f"Unknown dataset name {name!r}. Named datasets: {list(NAMED_HYGIENE_DATASETS)}; or pass a file path.")
+    from datadoctor.io import loaders
+
+    artifact = loaders.load_ag_news(subsample_train=subsample or None, seed=seed)
+    cache_root = Path(cache_dir) if cache_dir is not None else default_cache_dir()
+    artifact.embeddings["A"] = get_text_embeddings(artifact, backbone_a, cache_root, namespace="ag_news")
+    return artifact, scan_dataset_hygiene(artifact)
 
 
 # ---------------------------------------------------------------------------
@@ -1051,5 +1097,6 @@ __all__ = [
     "run_audit",
     "run_audit_artifact",
     "run_hygiene_only",
+    "scan_named_dataset_hygiene",
     "run_is_complete",
 ]
