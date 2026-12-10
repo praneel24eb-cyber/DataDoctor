@@ -331,6 +331,8 @@ class HygieneIssue(BaseModel):
     group_id: int
     sample_id_i: int
     sample_id_j: int
+    source_id_i: Optional[str] = None
+    source_id_j: Optional[str] = None
     split_i: str
     split_j: str
     label_name_i: Optional[str] = None
@@ -411,6 +413,8 @@ class LLMOutcomes(BaseModel):
 
 class QueueItem(BaseModel):
     sample_id: int
+    # The user's own row id (e.g. T00501) when the input has an id column; sample_id stays as the internal key.
+    source_id: Optional[str] = None
     text: str
     split: str
     given_label: int
@@ -536,11 +540,14 @@ class DecisionIn(BaseModel):
     final_label_name: Optional[str] = None
     reviewer: Optional[str] = None
     note: Optional[str] = None
+    # Client-generated id for one click: repeating it (a retry, a double submit) logs one decision, not two.
+    request_id: Optional[str] = Field(None, max_length=64)
 
 
 class DecisionRecord(BaseModel):
     decision_id: int
     sample_id: int
+    source_id: Optional[str] = None
     decision: str
     original_label: int
     original_label_name: Optional[str] = None

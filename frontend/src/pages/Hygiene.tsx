@@ -10,6 +10,7 @@ import { Card, SectionTitle } from '../components/Card'
 import { ChartCard } from '../components/ChartCard'
 import { DataTable } from '../components/DataTable'
 import { KpiCard, KpiRow } from '../components/KpiCard'
+import { RowId } from '../components/RowId'
 import { PageHeader } from '../components/PageHeader'
 import { QueryBoundary } from '../components/QueryBoundary'
 import { ChartSkeleton, KpiRowSkeleton } from '../components/Skeleton'
@@ -39,13 +40,13 @@ export default function Hygiene() {
   const audited = summary.kind === 'audit'
 
   const columns = useMemo<ColumnDef<S['HygieneIssue']>[]>(() => {
-    const sample = (id: number) =>
+    const sample = (id: number, sourceId?: string | null) =>
       audited ? (
         <Link className="text-blue hover:underline" to={`/d/${encodeURIComponent(ds)}/inspector/${id}`} onClick={(e) => e.stopPropagation()}>
-          {id}
+          <RowId sourceId={sourceId} sampleId={id} />
         </Link>
       ) : (
-        id
+        <RowId sourceId={sourceId} sampleId={id} />
       )
     const cols: ColumnDef<S['HygieneIssue']>[] = [
       { id: 'issue', header: 'Finding', cell: (c) => <StatusBadge kind="hygiene" value={c.row.original.issue} /> },
@@ -54,7 +55,7 @@ export default function Hygiene() {
         header: 'Samples',
         cell: (c) => (
           <span className="tabular">
-            {sample(c.row.original.sample_id_i)} / {sample(c.row.original.sample_id_j)}
+            {sample(c.row.original.sample_id_i, c.row.original.source_id_i)} / {sample(c.row.original.sample_id_j, c.row.original.source_id_j)}
           </span>
         ),
       },
@@ -203,7 +204,7 @@ export default function Hygiene() {
                           {g.members.map((m) => (
                             <div key={String(m.sample_id)} className={`rounded-button border p-3 text-sm ${labels.size > 1 ? 'border-human' : 'border-line'}`}>
                               <div className="mb-1 flex items-center gap-2">
-                                <span className="font-medium">Sample {String(m.sample_id)}</span>
+                                <span className="font-medium">{m.source_id ? `Row ${String(m.source_id)} · ` : ''}Sample {String(m.sample_id)}</span>
                                 <span className="text-xs text-muted">{String(m.split)}</span>
                                 {m.label_name ? <span className={labels.size > 1 ? 'font-medium text-human-text' : 'text-muted'}>{String(m.label_name)}</span> : null}
                               </div>

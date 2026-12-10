@@ -25,6 +25,8 @@ def _frame(ctx) -> pd.DataFrame:
             h[col] = None
     for col in ("text_i", "text_j", "detection", "split_i", "split_j"):
         h[col] = h[col].fillna("").astype(str)
+    for side in ("i", "j"):
+        h[f"source_id_{side}"] = pd.Series([ctx.source_ids.get(int(v)) for v in h[f"sample_id_{side}"]], index=h.index, dtype=object)
     return h
 
 
@@ -85,7 +87,7 @@ def hygiene_group(ds: str, group_id: int, request: Request) -> HygieneGroup:
     for side in ("i", "j"):
         for _, r in sub.iterrows():
             sid = int(r[f"sample_id_{side}"])
-            members[sid] = {"sample_id": sid, "split": r[f"split_{side}"], "label_name": r.get(f"label_name_{side}"),
+            members[sid] = {"sample_id": sid, "source_id": ctx.source_ids.get(sid), "split": r[f"split_{side}"], "label_name": r.get(f"label_name_{side}"),
                             "text": r[f"text_{side}"]}
     if ctx.is_audit:
         s = ctx.scores.set_index("sample_id")

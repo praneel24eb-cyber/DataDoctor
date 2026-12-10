@@ -95,7 +95,7 @@ export default function Inspector() {
                   <div className="mb-3 flex flex-wrap items-center gap-2">
                     <StatusBadge kind="bucket" value={s.route_bucket} />
                     <StatusBadge kind="decision" value={s.decision_status} />
-                    <span className="text-xs text-muted">{s.split} split · sample {s.sample_id}{s.source_row != null ? ` · source row ${s.source_row}` : ''}</span>
+                    <span className="text-xs text-muted" data-testid="inspector-ids">{s.split} split · {s.source_id ? `row ${s.source_id} · ` : ''}sample {s.sample_id}{s.source_row != null ? ` · source row ${s.source_row}` : ''}</span>
                     {s.hygiene.map((h, i) => <StatusBadge key={i} kind="hygiene" value={String(h.issue)} />)}
                   </div>
                   <p data-testid="sample-text" className="text-[15px] leading-relaxed whitespace-pre-wrap">{s.text}</p>

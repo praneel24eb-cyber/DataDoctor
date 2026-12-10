@@ -10,6 +10,7 @@ import json
 import math
 import shutil
 import threading
+from functools import cached_property
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -216,6 +217,14 @@ class RunContext:
     hygiene: pd.DataFrame
     budget: Dict[str, Any]
     decisions: List[Dict[str, Any]] = field(default_factory=list)
+
+    @cached_property
+    def source_ids(self) -> Dict[int, str]:
+        """The user's own row id (the mapped id column of the input file) by sample_id; empty when there is none."""
+        s = self.scores
+        if s is None or "source_id" not in s.columns:
+            return {}
+        return {int(a): str(b) for a, b in zip(s["sample_id"], s["source_id"]) if b is not None and str(b) not in ("", "nan", "None")}
 
     @property
     def mode(self) -> str:

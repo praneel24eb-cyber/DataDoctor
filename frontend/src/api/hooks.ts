@@ -91,12 +91,19 @@ export const useEmbeddingMap = (ds: string, filters: Filters = {}) =>
 export const useDecisions = (ds: string, query: Query = {}) =>
   useGet<S['DecisionPage']>(['decisions', ds], `/api/${enc(ds)}/decisions`, query, { keepPrevious: true })
 
+function newRequestId(): string {
+  const c = globalThis.crypto
+  return c && 'randomUUID' in c ? c.randomUUID() : `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
+}
+
 /** Record a decision with an optimistic update of the queue and the sample (brief C6). */
 export function useAddDecision(ds: string) {
   const qc = useQueryClient()
   const mode = useModeKey()
   return useMutation({
-    mutationFn: (body: S['DecisionIn']) => request<S['DecisionRecord']>(`/api/${enc(ds)}/decisions`, { method: 'POST', body }),
+    // One click = one request id, so a retry or double submit is recorded once by the server.
+    mutationFn: (body: S['DecisionIn']) =>
+      request<S['DecisionRecord']>(`/api/${enc(ds)}/decisions`, { method: 'POST', body: { ...body, request_id: body.request_id ?? newRequestId() } }),
     onMutate: async (body) => {
       await qc.cancelQueries({ queryKey: [mode, 'queue', ds] })
       const status =

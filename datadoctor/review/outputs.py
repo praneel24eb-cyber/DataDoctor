@@ -70,8 +70,9 @@ def corrected_frame(scores: pd.DataFrame, class_names: Sequence[str], decisions:
                     policy: str = DEFAULT_POLICY) -> pd.DataFrame:
     """All rows of the run with their final label under ``policy``.
 
-    Precedence: a reviewer decision (latest one per sample, ignoring "skip") always
-    wins; then the policy's auto-applied suggestion; otherwise the original label.
+    Precedence: a reviewer decision always wins; then the policy's auto-applied suggestion; otherwise
+    the original label. Only the LATEST decision per sample counts: if it is a "skip" the row is
+    undecided again, so an earlier accept/confirm no longer applies.
     """
     if policy not in POLICIES:
         raise ExportError(f"Unknown export policy {policy!r}; choose one of {list(POLICIES)}.")
@@ -102,9 +103,9 @@ def corrected_frame(scores: pd.DataFrame, class_names: Sequence[str], decisions:
         source[mask] = "auto_flag_suggested"
 
     position = {int(sid): k for k, sid in enumerate(scores["sample_id"].to_numpy())}
-    for sid, d in _latest_decisions([d for d in decisions if d["decision"] in HUMAN_DECISIONS]).items():
+    for sid, d in _latest_decisions(decisions).items():  # latest first, then drop skips (not the other way round)
         k = position.get(sid)
-        if k is None:
+        if k is None or d["decision"] not in HUMAN_DECISIONS:
             continue
         label = d.get("final_label")
         final[k] = original[k] if label is None else int(label)  # dismiss keeps the original label

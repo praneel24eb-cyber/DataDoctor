@@ -60,7 +60,7 @@ def _hygiene_flags(ctx: RunContext) -> Dict[int, List[str]]:
 def _item(ctx: RunContext, r: Dict[str, Any], truth: bool, flags: Optional[Dict[int, List[str]]] = None) -> QueueItem:
     text = str(r["text"])
     item = {
-        "sample_id": r["sample_id"], "text": text if len(text) <= TEXT_PREVIEW else text[: TEXT_PREVIEW - 1] + "…",
+        "sample_id": r["sample_id"], "source_id": ctx.source_ids.get(int(r["sample_id"])), "text": text if len(text) <= TEXT_PREVIEW else text[: TEXT_PREVIEW - 1] + "…",
         "split": r["split"], "given_label": r["given_label"], "given_label_name": r["given_label_name"],
         "suggested_label": r.get("suggested_label"), "suggested_label_name": r.get("suggested_label_name") or None,
         "suggestion_source": r.get("suggestion_source") or None, "suggestion_confidence": r.get("suggestion_confidence"),
@@ -257,7 +257,8 @@ def embedding_map(ds: str, request: Request, max_points: int = Query(20000, ge=1
 
 def _record(ctx: RunContext, d: Dict[str, Any]) -> DecisionRecord:
     return DecisionRecord(
-        decision_id=int(d["decision_id"]), sample_id=int(d["sample_id"]), decision=d["decision"],
+        decision_id=int(d["decision_id"]), sample_id=int(d["sample_id"]), source_id=ctx.source_ids.get(int(d["sample_id"])),
+        decision=d["decision"],
         original_label=int(d["original_label"]), original_label_name=_name(ctx, d["original_label"]),
         suggested_label=d.get("suggested_label"), suggestion_source=d.get("suggestion_source"), final_label=d.get("final_label"),
         final_label_name=_name(ctx, d.get("final_label")), reviewer=d.get("reviewer"), note=d.get("note"), created_at=str(d["created_at"]),
@@ -277,7 +278,8 @@ def add_decision(ds: str, body: DecisionIn, request: Request) -> DecisionRecord:
         raise HTTPException(422, "Choose the label to use.")
     try:
         did = service.record_decision(ctx.path, body.sample_id, body.decision, final_label=final if body.decision == "custom_label" else None,
-                                      reviewer=(body.reviewer or None), note=(body.note or None))
+                                      reviewer=(body.reviewer or None), note=(body.note or None),
+                                      request_id=body.request_id or None)
     except service.AuditError as exc:
         raise HTTPException(422, str(exc))
     request.app.state.contexts.invalidate(ds)

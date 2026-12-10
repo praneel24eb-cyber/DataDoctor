@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { S } from '../api/client'
 import { useDecisions } from '../api/hooks'
+import { RowId } from '../components/RowId'
 import { Button } from '../components/Button'
 import { DataTable } from '../components/DataTable'
 import { EmptyState } from '../components/EmptyState'
@@ -31,7 +32,7 @@ export default function Decisions() {
   const columns = useMemo<ColumnDef<S['DecisionRecord']>[]>(
     () => [
       { id: 'decision_id', header: 'Id', cell: (c) => <span className="tabular text-muted">{c.row.original.decision_id}</span> },
-      { id: 'sample_id', header: 'Sample', cell: (c) => <Link className="text-blue hover:underline" to={`/d/${encodeURIComponent(ds)}/inspector/${c.row.original.sample_id}`}>{c.row.original.sample_id}</Link> },
+      { id: 'sample_id', header: 'Sample', cell: (c) => <Link className="text-blue hover:underline" to={`/d/${encodeURIComponent(ds)}/inspector/${c.row.original.sample_id}`}><RowId sourceId={c.row.original.source_id} sampleId={c.row.original.sample_id} /></Link> },
       { id: 'decision', header: 'Decision', cell: (c) => humanize(c.row.original.decision) },
       { id: 'original', header: 'Original label', cell: (c) => c.row.original.original_label_name ?? c.row.original.original_label },
       { id: 'final', header: 'Final label', cell: (c) => c.row.original.final_label_name ?? <span className="text-muted">unchanged</span> },

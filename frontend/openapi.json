@@ -540,6 +540,18 @@
             ],
             "title": "Note"
           },
+          "request_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
           "reviewer": {
             "anyOf": [
               {
@@ -676,6 +688,17 @@
           "sample_id": {
             "title": "Sample Id",
             "type": "integer"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
           },
           "suggested_label": {
             "anyOf": [
@@ -1154,6 +1177,28 @@
           "similarity": {
             "title": "Similarity",
             "type": "number"
+          },
+          "source_id_i": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id I"
+          },
+          "source_id_j": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id J"
           },
           "split_i": {
             "title": "Split I",
@@ -2353,6 +2398,17 @@
           "sample_id": {
             "title": "Sample Id",
             "type": "integer"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
           },
           "split": {
             "title": "Split",

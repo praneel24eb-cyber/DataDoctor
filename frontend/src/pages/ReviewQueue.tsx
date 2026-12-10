@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import type { S } from '../api/client'
 import { useAddDecision, useQueue } from '../api/hooks'
+import { RowId } from '../components/RowId'
 import { MockLlmBadge } from '../components/Banners'
 import { Button } from '../components/Button'
 import { DataTable } from '../components/DataTable'
@@ -49,9 +50,10 @@ export default function ReviewQueue() {
   const status = q.data?.status_counts ?? {}
   const reviewed = (q.data?.total ?? 0) - (status.unreviewed ?? 0)
 
+  const pendingFor = decide.isPending ? decide.variables?.sample_id : undefined
   const columns = useMemo<ColumnDef<S['QueueItem']>[]>(
     () => [
-      { id: 'sample_id', header: 'Id', cell: (c) => <span className="tabular text-muted">{c.row.original.sample_id}</span> },
+      { id: 'sample_id', header: 'Id', cell: (c) => <RowId sourceId={c.row.original.source_id} sampleId={c.row.original.sample_id} /> },
       {
         id: 'text', header: 'Text',
         cell: (c) => (
@@ -93,19 +95,20 @@ export default function ReviewQueue() {
           const can = !!i.suggested_label_name && i.suggested_label_name !== i.given_label_name
           const act = (decision: S['DecisionIn']['decision']) => (e: React.MouseEvent) => {
             e.stopPropagation()
+            if (pendingFor === i.sample_id) return // one click is one decision: ignore a second click while it is saving
             decide.mutate({ sample_id: i.sample_id, decision, reviewer: reviewer || null })
           }
           return (
             <span className="flex gap-1.5">
-              <Button size="sm" variant="secondary" aria-label={`Confirm label of sample ${i.sample_id}`} onClick={act('confirm_original')}>Confirm</Button>
-              <Button size="sm" variant="primary" disabled={!can} aria-label={`Accept suggestion for sample ${i.sample_id}`} onClick={act('accept_suggestion')}>Accept</Button>
-              <Button size="sm" variant="ghost" aria-label={`Skip sample ${i.sample_id}`} onClick={act('skip')}>Skip</Button>
+              <Button size="sm" variant="secondary" aria-label={`Confirm label of sample ${i.sample_id}`} disabled={pendingFor === i.sample_id} onClick={act('confirm_original')}>Confirm</Button>
+              <Button size="sm" variant="primary" disabled={!can || pendingFor === i.sample_id} aria-label={`Accept suggestion for sample ${i.sample_id}`} onClick={act('accept_suggestion')}>Accept</Button>
+              <Button size="sm" variant="ghost" aria-label={`Skip sample ${i.sample_id}`} disabled={pendingFor === i.sample_id} onClick={act('skip')}>Skip</Button>
             </span>
           )
         },
       },
     ],
-    [ds, ctx, decide, reviewer],
+    [ds, ctx, decide, reviewer, pendingFor],
   )
   const hasMock = q.data?.items.some((i) => i.llm_source === 'mock')
 

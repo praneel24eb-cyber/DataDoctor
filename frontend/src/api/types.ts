@@ -1315,6 +1315,8 @@ export interface components {
             final_label_name?: string | null;
             /** Note */
             note?: string | null;
+            /** Request Id */
+            request_id?: string | null;
             /** Reviewer */
             reviewer?: string | null;
             /** Sample Id */
@@ -1357,6 +1359,8 @@ export interface components {
             reviewer?: string | null;
             /** Sample Id */
             sample_id: number;
+            /** Source Id */
+            source_id?: string | null;
             /** Suggested Label */
             suggested_label?: number | null;
             /** Suggestion Source */
@@ -1530,6 +1534,10 @@ export interface components {
             sample_id_j: number;
             /** Similarity */
             similarity: number;
+            /** Source Id I */
+            source_id_i?: string | null;
+            /** Source Id J */
+            source_id_j?: string | null;
             /** Split I */
             split_i: string;
             /** Split J */
@@ -1942,6 +1950,8 @@ export interface components {
             route_bucket: string;
             /** Sample Id */
             sample_id: number;
+            /** Source Id */
+            source_id?: string | null;
             /** Split */
             split: string;
             /** Suggested Label */

@@ -1704,8 +1704,12 @@ def record_decision(
     final_label: Optional[int] = None,
     reviewer: Optional[str] = None,
     note: Optional[str] = None,
+    request_id: Optional[str] = None,
 ) -> int:
-    """Append a reviewer decision for one sample to the run's review store."""
+    """Append a reviewer decision for one sample to the run's review store.
+
+    ``request_id`` makes the call idempotent: repeating it returns the first decision id.
+    """
     from datadoctor.review.store import ReviewStore
 
     run_dir = Path(run_dir)
@@ -1738,6 +1742,7 @@ def record_decision(
         final_label=None if final_label is None else int(final_label),
         reviewer=reviewer,
         note=note,
+        request_id=request_id,
     )
 
 
