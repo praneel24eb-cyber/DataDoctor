@@ -19,7 +19,7 @@ _DEFAULT_LLM_CONFIG: Dict[str, Any] = {
     "min_confidence_to_relabel": 0.60,
     "providers": {
         "groq": {
-            "model_id": "llama-3.3-70b-versatile",
+            "model_id": "openai/gpt-oss-120b",
             "temperature": 0.0,
             "max_rpm": 28,
             "virtual_cost_per_1m_input_tokens": 0.59,

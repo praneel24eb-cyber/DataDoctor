@@ -302,7 +302,7 @@ def _judge_setup(
     cfg = llm_config if llm_config is not None else load_llm_config()
     provider_cfg = cfg.get("providers", {}).get(provider)
     if provider_cfg is None:
-        defaults = {"groq": "llama-3.3-70b-versatile", "gemini": "gemini-2.5-flash", "mock": "deterministic-mock-v1"}
+        defaults = {"groq": "openai/gpt-oss-120b", "gemini": "gemini-2.5-flash", "mock": "deterministic-mock-v1"}
         if provider not in defaults:
             raise ValueError(f"Unknown LLM provider {provider!r}.")
         provider_cfg = {"model_id": defaults[provider], "temperature": 0.0, "max_rpm": 100000}
