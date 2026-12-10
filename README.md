@@ -173,6 +173,58 @@ datadoctor hygiene ag_news --subsample 1000
 
 ---
 
+## Demo (the web app)
+
+The demo is a local web app: a FastAPI service plus a React front end that is already built and committed
+(`datadoctor/api/static/`), so **Node is not needed to run it**. Nothing leaves the computer: the demo works with
+the network switched off and without any API key.
+
+```bash
+pip install -e ".[ui,reports]"
+datadoctor demo            # starts the app on http://127.0.0.1:8000 and opens the browser
+```
+
+`datadoctor demo` opens the AG News demo (`demo/ag_news_asym20_seed42`) when it has been built. Until then it builds
+a small **development demo** from synthetic data (about a minute or two the first time, offline) and shows a "Development data (synthetic)"
+banner on every page. The development demo is never AG News and its numbers are not results.
+
+Useful options: `datadoctor demo --port 8001 --no-browser`. To open any other run: `datadoctor serve --run runs/<run_id>`.
+
+### Presenter script
+
+1. `datadoctor demo`, then Home, then **Load demo audit** (AG News, 20k samples, 20% injected label errors).
+2. **Overview:** the estimated against the actual noise rate, the label distribution and the given-against-suggested heatmap.
+3. **Routing and Triage:** how many rows were auto-flagged, sent to the LLM and auto-cleared; LLM calls used against sending all 20k; each bucket's true error rate.
+4. **Embedding Map:** flagged points sitting inside the "wrong" cluster. Click one.
+5. **Sample Inspector:** the "why was this flagged?" card (three views, nearest neighbours, LLM rationale). Accept one suggestion and keep one original label.
+6. **Budget and Impact:** reviewing the top 2% or 5% finds this many real errors, and accuracy goes from A to B.
+7. **Data Hygiene:** the duplicates and train/test leakage found.
+8. **Export and Reports:** download the corrected CSV, the audit log and the report; open the report.
+9. **Data Intake:** upload `demo/sample_inputs/ag_news_sample_fasttext.txt` (or the CSV next to it), watch the pipeline run live, open the overview. These 1,500 rows carry 8% deliberately wrong labels so the audit has something to find; see `demo/sample_inputs/README.md`.
+10. **Research Results:** the benchmark table with confidence intervals, whatever the real numbers are.
+
+Use the **Real-Use view** switch (top right) to show exactly what the product shows on your own data: the server removes
+every true label and oracle metric from the responses in that view, and the choice is kept in the address bar
+(`?mode=real-use`).
+
+### Building the AG News demo (maintainers)
+
+```bash
+python scripts/build_demo.py --source ag_news --cache-dir .cache/embeddings --llm-provider mock
+python scripts/build_demo.py --source ag_news --cache-dir .cache/embeddings --llm-provider groq --confirm-live   # live calls, needs GROQ_API_KEY
+python scripts/build_demo.py --verify               # rebuild from the caches and compare with the committed demo
+```
+
+`--confirm-live` is required for any paid call, and is refused without a key. The build writes `demo/MANIFEST.json`
+(code commit, settings, cache keys, whether the LLM answers were live or mock, build time, file hashes).
+
+### Pinned versions
+
+`constraints.txt` records the versions the tests and the demo were built with:
+`pip install -e ".[ui,reports]" -c constraints.txt`.
+
+---
+
 ## 7. Reproducible Benchmark Reports
 
 Run the offline benchmark path, aggregate its results, and render the smoke figure set:

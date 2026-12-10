@@ -216,24 +216,24 @@ Stack, folder structure, tokens and theme: exactly as in brief C2, C3 and D1–D
 - Every page passes an axe accessibility check with no serious violations.
 
 ### P7 — Demo package
-- [ ] `scripts/build_demo.py --source ag_news --cache-dir .cache/embeddings [--llm-provider mock|groq --confirm-live]` runs the **single** demo cell (AG News, 20k subsample, `data_seed` 42, 20% asymmetric noise, seed 42) directly through the service layer, in Benchmark mode. It does **not** need `--grid-dir` or the full research grid; it needs only the post-fix estimator and the cached AG News embeddings (it extracts them if missing). Output: `demo/ag_news_asym20_seed42/` as a normal run directory (P1 layout), plus `demo/MANIFEST.json` recording the code commit, settings, cache keys, LLM source (live/mock) and build time.
-- [ ] **Development demo:** `build_demo.py --source synthetic` builds `demo/dev_synthetic/` from the synthetic smoke provider (known noise, mock LLM). Every page shows a visible "Development data (synthetic)" banner. It is never committed as the demo or presented as AG News. `datadoctor demo` loads `demo/ag_news_asym20_seed42` if it exists, otherwise the dev demo with its banner.
-- [ ] **Reproducibility check:** `build_demo.py --verify` rebuilds the demo from the cached embeddings and cached LLM responses into a temp dir. It checks that `scores.parquet`, `neighbours.parquet` and the bucket counts match the committed demo exactly, and coordinates within a small float tolerance.
-- [ ] **No hard-coded results:** add a test that scans `app/` and `datadoctor/service.py` for numeric result literals in display code (metric values, percentages, counts shown to the user) and fails if any appear outside config/constants.
-- [ ] Keep the demo under ~50 MB (parquet, float32 coordinates, no embeddings). Commit it via Git LFS if larger than GitHub's soft limits; otherwise commit it normally.
-- [ ] Bundle a small `demo/sample_inputs/` set (a ~1,500-row CSV slice and a fastText-format txt) for the live "audit your own file" part of the demo.
-- [ ] `datadoctor demo` runs `datadoctor serve` with the demo preloaded and opens the browser.
-- [ ] **Offline guarantee test:** with network access blocked and no API keys, the demo loads and every built page renders (Playwright flow 4 in P6b, plus an API-level test with a monkeypatched socket).
+- [x] `scripts/build_demo.py --source ag_news --cache-dir .cache/embeddings [--llm-provider mock|groq --confirm-live]` runs the **single** demo cell (AG News, 20k subsample, `data_seed` 42, 20% asymmetric noise, seed 42) directly through the service layer, in Benchmark mode. It does **not** need `--grid-dir` or the full research grid; it needs only the post-fix estimator and the cached AG News embeddings (it extracts them if missing). Output: `demo/ag_news_asym20_seed42/` as a normal run directory (P1 layout), plus `demo/MANIFEST.json` recording the code commit, settings, cache keys, LLM source (live/mock) and build time. *(Code path built and tested with a stand-in provider; NOT yet run on real AG News data, by instruction. Build it with the commands in the final report.)*
+- [x] **Development demo:** `build_demo.py --source synthetic` builds `demo/dev_synthetic/` from the synthetic smoke provider (known noise, mock LLM). Every page shows a visible "Development data (synthetic)" banner. It is never committed as the demo or presented as AG News. `datadoctor demo` loads `demo/ag_news_asym20_seed42` if it exists, otherwise the dev demo with its banner. *(Not committed: `demo/dev_synthetic/` is git-ignored; `datadoctor demo` builds it on first use, about 1–2 minutes, offline.)*
+- [x] **Reproducibility check:** `build_demo.py --verify` rebuilds the demo from the cached embeddings and cached LLM responses into a temp dir. It checks that `scores.parquet`, `neighbours.parquet` and the bucket counts match the committed demo exactly, and coordinates within a small float tolerance. *(Tested on a stand-in build, including a live-answer replay with the network refused and a tamper check; the real demo's verify runs after the real build.)*
+- [x] **No hard-coded results:** add a test that scans `app/` and `datadoctor/service.py` for numeric result literals in display code (metric values, percentages, counts shown to the user) and fails if any appear outside config/constants. *(`tests/test_p7_demo.py`: scans `frontend/src` display code, `datadoctor/service.py` and the API routers.)*
+- [ ] Keep the demo under ~50 MB (parquet, float32 coordinates, no embeddings). Commit it via Git LFS if larger than GitHub's soft limits; otherwise commit it normally. *(Pending the real build; the dev demo is about 1 MB.)*
+- [x] Bundle a small `demo/sample_inputs/` set (a ~1,500-row CSV slice and a fastText-format txt) for the live "audit your own file" part of the demo.
+- [x] `datadoctor demo` runs `datadoctor serve` with the demo preloaded and opens the browser.
+- [x] **Offline guarantee test:** with network access blocked and no API keys, the demo loads and every built page renders (Playwright flow 4 in P6b, plus an API-level test with a monkeypatched socket).
 
 **Accept:** a fresh clone + `pip install -e ".[ui]"` + `datadoctor demo` works offline, **without Node installed**.
 
 ### P8 — Hardening
-- [ ] API errors return a friendly message and an error code; full tracebacks only in the server log. The frontend shows the friendly message with a next step.
-- [ ] Structured logging to `runs/<run_id>/log.jsonl`.
-- [ ] Performance notes in `run.json` (rows/s per stage) and shown on the Pipeline page.
-- [ ] Windows path safety (the user develops on Windows): no colons in run ids or file names; `pathlib` everywhere.
-- [ ] README **Demo** section: install, `datadoctor demo`, and the presenter script (§5).
-- [ ] Pin dependency versions (pandas, transformers, torch, sentence-transformers, numpy) to match the research machine before the real demo build; add a lock/constraints file.
+- [x] API errors return a friendly message and an error code; full tracebacks only in the server log. The frontend shows the friendly message with a next step.
+- [ ] Structured logging to `runs/<run_id>/log.jsonl`. *(Skipped for speed, by instruction.)*
+- [ ] Performance notes in `run.json` (rows/s per stage) and shown on the Pipeline page. *(`run.json` already records `performance_rows_per_s`; the Pipeline page view was skipped.)*
+- [x] Windows path safety (the user develops on Windows): no colons in run ids or file names; `pathlib` everywhere.
+- [x] README **Demo** section: install, `datadoctor demo`, and the presenter script (§5).
+- [ ] Pin dependency versions (pandas, transformers, torch, sentence-transformers, numpy) to match the research machine before the real demo build; add a lock/constraints file. *(`constraints.txt` records this machine's versions; compare with the research machine and edit it before the real build.)*
 
 **Accept:** the whole Python suite is green, smoke grid is unchanged, Vitest and Playwright pass, and the offline demo test passes.
 
