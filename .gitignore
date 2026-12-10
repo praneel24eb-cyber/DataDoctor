@@ -14,3 +14,9 @@ data/
 
 # Workspace-local test scratch
 .tmp/
+
+# DataDoctor audit run directories (DD2)
+runs/
+
+# Development demo is built on first use by `datadoctor demo`; it is never committed (demo plan P7)
+demo/dev_synthetic/

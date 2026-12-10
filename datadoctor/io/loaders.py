@@ -182,7 +182,7 @@ def load_from_dataframe(
         rng = np.random.default_rng(seed)
         shuffled = rng.permutation(n_total)
         n_train = int(n_total * train_ratio)
-        split = np.array(["test"] * n_total)
+        split = np.array(["test"] * n_total, dtype="<U5")  # "<U4" would truncate "train" to "trai"
         split[shuffled[:n_train]] = "train"
 
     train_mask = split == "train"
@@ -225,9 +225,15 @@ def load_from_csv(
     dataset_name: Optional[str] = None,
     **kwargs,
 ) -> DatasetArtifact:
-    """Reads a CSV file into a DatasetArtifact."""
+    """Reads a delimited text file into a DatasetArtifact.
+
+    Kept for backward compatibility; parsing goes through the universal reader
+    (encoding fallback, delimiter sniffing, every DD4 format).
+    """
+    from datadoctor.io.universal import inspect_file
+
     filepath = Path(filepath)
-    df = pd.read_csv(filepath)
+    df = inspect_file(filepath).dataframe
     name = dataset_name or filepath.stem
     return load_from_dataframe(
         df,

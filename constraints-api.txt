@@ -1,0 +1,10 @@
+# The web API's schema (frontend/openapi.json, tested by test_openapi_snapshot_is_current and scripts/dump_openapi.py --check)
+# depends on these versions, so CI installs with them. Pure-Python or cross-platform wheels only: safe on Linux and Windows.
+# Regenerate the snapshot (python scripts/dump_openapi.py) whenever these change.
+fastapi==0.166.0
+starlette==1.10.0
+pydantic==2.14.4
+pydantic-core==2.50.5
+python-multipart==0.0.34
+uvicorn==0.56.0
+httpx==0.29.0

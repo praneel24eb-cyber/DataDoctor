@@ -1,0 +1,61 @@
+id,text,label
+n000,The striker won the final in straight sets on Saturday.,sport
+n001,Shares in the bank raised interest rates again on Monday.,finance
+n002,The new phone released an open source model this week.,tech
+n003,The goalkeeper signed a new contract in front of a sold-out stadium.,sport
+n004,The central bank sold government debt amid recession fears.,finance
+n005,The startup tested a quantum prototype after months of beta testing.,tech
+n006,The coach scored twice in the derby at the world championships.,sport
+n007,Oil prices fell after the earnings miss according to the annual report.,finance
+n008,Researchers ships with a faster processor in a research paper.,tech
+n009,The tennis champion broke the course record after a long injury layoff.,sport
+n010,The retailer announced a merger as inflation rose.,finance
+n011,The software update unveiled a solid-state battery at the developer conference.,tech
+n012,The cycling team was sent off in the second half despite heavy rain.,sport
+n013,Bond investors cut its dividend before the market closed.,finance
+n014,The chip maker added end-to-end encryption for older devices.,tech
+n015,The sprinter praised the defence on Saturday.,sport
+n016,The insurer climbed on supply worries on Monday.,finance
+n017,Engineers patches a security flaw this week.,tech
+n018,The captain lifted the trophy in front of a sold-out stadium.,sport
+n019,Quarterly profits beat analyst forecasts amid recession fears.,finance
+n020,The browser doubled its cloud capacity after months of beta testing.,tech
+n021,"The striker won the final in straight sets at the world championships, report 7.",sport
+n022,"Shares in the bank raised interest rates again according to the annual report, report 7.",finance
+n023,"The new phone released an open source model in a research paper, report 7.",tech
+n024,"The goalkeeper signed a new contract after a long injury layoff, report 8.",sport
+n025,"The central bank sold government debt as inflation rose, report 8.",finance
+n026,"The startup tested a quantum prototype at the developer conference, report 8.",tech
+n027,"The coach scored twice in the derby despite heavy rain, report 9.",sport
+n028,"Oil prices fell after the earnings miss before the market closed, report 9.",finance
+n029,"Researchers ships with a faster processor for older devices, report 9.",tech
+n030,"The tennis champion broke the course record on Saturday, report 10.",sport
+n031,"The retailer announced a merger on Monday, report 10.",finance
+n032,"The software update unveiled a solid-state battery this week, report 10.",tech
+n033,"The cycling team was sent off in the second half in front of a sold-out stadium, report 11.",sport
+n034,"Bond investors cut its dividend amid recession fears, report 11.",finance
+n035,"The chip maker added end-to-end encryption after months of beta testing, report 11.",tech
+n036,"The sprinter praised the defence at the world championships, report 12.",sport
+n037,"The insurer climbed on supply worries according to the annual report, report 12.",finance
+n038,"Engineers patches a security flaw in a research paper, report 12.",tech
+n039,"The captain lifted the trophy after a long injury layoff, report 13.",sport
+n040,"Quarterly profits beat analyst forecasts as inflation rose, report 13.",finance
+n041,"The browser doubled its cloud capacity at the developer conference, report 13.",tech
+n042,"The striker won the final in straight sets despite heavy rain, report 14.",sport
+n043,"Shares in the bank raised interest rates again before the market closed, report 14.",finance
+n044,"The new phone released an open source model for older devices, report 14.",tech
+n045,"The goalkeeper signed a new contract on Saturday, report 15.",sport
+n046,"The central bank sold government debt on Monday, report 15.",finance
+n047,"The startup tested a quantum prototype this week, report 15.",tech
+n048,"The coach scored twice in the derby in front of a sold-out stadium, report 16.",sport
+n049,"Oil prices fell after the earnings miss amid recession fears, report 16.",finance
+n050,"Researchers ships with a faster processor after months of beta testing, report 16.",tech
+n051,"The tennis champion broke the course record at the world championships, report 17.",sport
+n052,"The retailer announced a merger according to the annual report, report 17.",finance
+n053,"The software update unveiled a solid-state battery in a research paper, report 17.",tech
+n054,"The cycling team was sent off in the second half after a long injury layoff, report 18.",sport
+n055,"Bond investors cut its dividend as inflation rose, report 18.",finance
+n056,"The chip maker added end-to-end encryption at the developer conference, report 18.",tech
+n057,"The sprinter praised the defence despite heavy rain, report 19.",sport
+n058,"The insurer climbed on supply worries before the market closed, report 19.",finance
+n059,"Engineers patches a security flaw for older devices, report 19.",tech

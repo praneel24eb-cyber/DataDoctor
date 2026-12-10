@@ -1,0 +1,45 @@
+__label__sport The striker won the final in straight sets on Saturday.
+__label__finance Shares in the bank raised interest rates again on Monday.
+__label__tech The new phone released an open source model this week.
+__label__sport The goalkeeper signed a new contract in front of a sold-out stadium.
+__label__finance The central bank sold government debt amid recession fears.
+__label__tech The startup tested a quantum prototype after months of beta testing.
+__label__sport The coach scored twice in the derby at the world championships.
+__label__finance Oil prices fell after the earnings miss according to the annual report.
+__label__tech Researchers ships with a faster processor in a research paper.
+__label__sport The tennis champion broke the course record after a long injury layoff.
+__label__finance The retailer announced a merger as inflation rose.
+__label__tech The software update unveiled a solid-state battery at the developer conference.
+__label__sport The cycling team was sent off in the second half despite heavy rain.
+__label__finance Bond investors cut its dividend before the market closed.
+__label__tech The chip maker added end-to-end encryption for older devices.
+__label__sport The sprinter praised the defence on Saturday.
+__label__finance The insurer climbed on supply worries on Monday.
+__label__tech Engineers patches a security flaw this week.
+__label__sport The captain lifted the trophy in front of a sold-out stadium.
+__label__finance Quarterly profits beat analyst forecasts amid recession fears.
+__label__tech The browser doubled its cloud capacity after months of beta testing.
+__label__sport The striker won the final in straight sets at the world championships, report 7.
+__label__finance Shares in the bank raised interest rates again according to the annual report, report 7.
+__label__tech The new phone released an open source model in a research paper, report 7.
+__label__sport The goalkeeper signed a new contract after a long injury layoff, report 8.
+__label__finance The central bank sold government debt as inflation rose, report 8.
+__label__tech The startup tested a quantum prototype at the developer conference, report 8.
+__label__sport The coach scored twice in the derby despite heavy rain, report 9.
+__label__finance Oil prices fell after the earnings miss before the market closed, report 9.
+__label__tech Researchers ships with a faster processor for older devices, report 9.
+__label__sport The tennis champion broke the course record on Saturday, report 10.
+__label__finance The retailer announced a merger on Monday, report 10.
+__label__tech The software update unveiled a solid-state battery this week, report 10.
+__label__sport The cycling team was sent off in the second half in front of a sold-out stadium, report 11.
+__label__finance Bond investors cut its dividend amid recession fears, report 11.
+__label__tech The chip maker added end-to-end encryption after months of beta testing, report 11.
+__label__sport The sprinter praised the defence at the world championships, report 12.
+__label__finance The insurer climbed on supply worries according to the annual report, report 12.
+__label__tech Engineers patches a security flaw in a research paper, report 12.
+__label__sport The captain lifted the trophy after a long injury layoff, report 13.
+__label__finance Quarterly profits beat analyst forecasts as inflation rose, report 13.
+__label__tech The browser doubled its cloud capacity at the developer conference, report 13.
+__label__sport The striker won the final in straight sets despite heavy rain, report 14.
+__label__finance Shares in the bank raised interest rates again before the market closed, report 14.
+__label__tech The new phone released an open source model for older devices, report 14.

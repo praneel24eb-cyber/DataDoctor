@@ -68,7 +68,7 @@ class LLMCacheDB:
             row = conn.execute(
                 f"""
                 SELECT suggested_label, confidence, rationale, input_tokens,
-                       output_tokens, raw_response
+                       output_tokens, raw_response, created_at
                 FROM {self.TABLE_NAME}
                 WHERE sample_sha1 = ? AND medoids_hash = ? AND model_id = ? AND prompt_mode = ? AND prompt_hash = ?
                 """,

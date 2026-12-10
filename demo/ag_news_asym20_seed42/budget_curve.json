@@ -1,0 +1,84 @@
+{
+  "available": true,
+  "evaluation": "test_split",
+  "wording": "Accuracy on the test split (7600 rows), scored against the true labels",
+  "n_train": 20000,
+  "n_eval": 7600,
+  "probe": "logistic regression on backbone A embeddings",
+  "curves": {
+    "accept_suggestions": [
+      {
+        "fraction": 0.0,
+        "k": 0,
+        "accuracy": 0.8752631578947369
+      },
+      {
+        "fraction": 0.01,
+        "k": 200,
+        "accuracy": 0.8726315789473684
+      },
+      {
+        "fraction": 0.02,
+        "k": 400,
+        "accuracy": 0.8738157894736842
+      },
+      {
+        "fraction": 0.05,
+        "k": 1000,
+        "accuracy": 0.8743421052631579
+      },
+      {
+        "fraction": 0.1,
+        "k": 2000,
+        "accuracy": 0.875
+      },
+      {
+        "fraction": 0.15,
+        "k": 3000,
+        "accuracy": 0.8756578947368421
+      },
+      {
+        "fraction": 0.2,
+        "k": 4000,
+        "accuracy": 0.8802631578947369
+      }
+    ],
+    "oracle_fix": [
+      {
+        "fraction": 0.0,
+        "k": 0,
+        "accuracy": 0.8752631578947369
+      },
+      {
+        "fraction": 0.01,
+        "k": 200,
+        "accuracy": 0.875
+      },
+      {
+        "fraction": 0.02,
+        "k": 400,
+        "accuracy": 0.8740789473684211
+      },
+      {
+        "fraction": 0.05,
+        "k": 1000,
+        "accuracy": 0.8753947368421052
+      },
+      {
+        "fraction": 0.1,
+        "k": 2000,
+        "accuracy": 0.8764473684210526
+      },
+      {
+        "fraction": 0.15,
+        "k": 3000,
+        "accuracy": 0.8780263157894737
+      },
+      {
+        "fraction": 0.2,
+        "k": 4000,
+        "accuracy": 0.8832894736842105
+      }
+    ]
+  }
+}

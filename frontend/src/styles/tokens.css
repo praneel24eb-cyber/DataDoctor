@@ -1,0 +1,32 @@
+/* DataDoctor design tokens (brief D2/D3). Components use only these. */
+:root {
+  color-scheme: light;
+  --bg-page: #f6f8fb;
+  --bg-card: #ffffff;
+  --bg-subtle: #f1f4f8;
+  --border: #e3e8ef;
+  --border-strong: #cbd3de;
+  --text-primary: #1f2937;
+  --text-secondary: #5f6773; /* AA (>=5.2:1) on white and on the subtle tint */
+  --accent-navy: #0b2a5b;
+  --accent-navy-hover: #143b78;
+  --accent-blue: #2f6fb5;
+  --accent-teal-grey: #4c6b74;
+  --status-flag: #c0392b;
+  --status-human: #d9822b;
+  --status-llm: #2f6fb5;
+  --status-clear: #2e8b57;
+  --status-neutral: #9aa5b1;
+  /* Text-safe darker steps of the status hues (WCAG AA on white). */
+  --status-flag-text: #a93226;
+  --status-human-text: #9a5414;
+  --status-llm-text: #22578f;
+  --status-clear-text: #23704a;
+  --status-neutral-text: #5b6672;
+  --radius-card: 10px;
+  --radius-button: 8px;
+  --radius-chip: 999px;
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --focus-ring: 0 0 0 3px rgba(47, 111, 181, 0.45);
+  --font-sans: 'Inter', 'Source Sans 3', system-ui, sans-serif;
+}
