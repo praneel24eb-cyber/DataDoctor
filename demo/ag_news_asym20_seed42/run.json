@@ -1,0 +1,364 @@
+{
+  "run_format_version": 1,
+  "run_id": "ag_news_asym20_seed42",
+  "status": "complete",
+  "kind": "audit",
+  "created_at": "2026-12-10T14:36:06.768985+00:00",
+  "dataset_name": "ag_news",
+  "input": {
+    "file_name": "AG News",
+    "format": "ag_news",
+    "sha256": "2ddcb097274d339a705286ae67b1ac12b3559f825eadd48cd2a52bcee30247d9",
+    "details": {
+      "source": "ag_news",
+      "dev_data": false
+    }
+  },
+  "column_mapping": null,
+  "validation": null,
+  "mode": "benchmark",
+  "settings": {
+    "mode": "benchmark",
+    "backbone_a": "minilm_l6",
+    "backbone_b": "bge_small",
+    "model_revision": "main",
+    "knn_k": 15,
+    "knn_k_max": 50,
+    "rrf_kappa": 60,
+    "router_mode": "pairwise_v1v2",
+    "budget_cap_fraction": 0.02,
+    "delta_gap": 0.35,
+    "spread_delta": 0.3,
+    "min_u_rrf": 0.85,
+    "llm_provider": "groq",
+    "prompt_mode": "blind",
+    "degraded_reference_policy": "noref",
+    "max_rows": null,
+    "seed": 42
+  },
+  "profile": "english",
+  "backbones": {
+    "A": "minilm_l6",
+    "B": "bge_small"
+  },
+  "llm_provider": "groq",
+  "llm_provider_effective": "groq",
+  "n_rows": 27600,
+  "n_train": 20000,
+  "n_test": 7600,
+  "n_scored": 20000,
+  "class_names": [
+    "World",
+    "Sports",
+    "Business",
+    "Sci/Tech"
+  ],
+  "scored_class_names": [
+    "World",
+    "Sports",
+    "Business",
+    "Sci/Tech"
+  ],
+  "rare_classes": {},
+  "oof_folds": 5,
+  "has_ground_truth": true,
+  "dataset_fingerprint": "9756ab1389f1dbafd47f5dd2e2a3de3bd79187fd8ae588e4d7af9f72ab13f329",
+  "estimated_noise_rate": 0.24628314061147183,
+  "router_thresholds": {
+    "eta_hat": 0.24628314061147183,
+    "tau_high": 0.8768584296942641,
+    "tau_low": 0.5,
+    "delta_gap": 0.35,
+    "router_mode": "pairwise_v1v2",
+    "spread_delta": 0.3,
+    "min_u_rrf": 0.85,
+    "n_candidates": 39,
+    "n_routed": 39,
+    "budget": 400,
+    "coverage": 0.0975
+  },
+  "bucket_counts": {
+    "human_queue": 12200,
+    "auto_clear": 6733,
+    "auto_flag": 1028,
+    "llm_judge": 39
+  },
+  "llm_judge": {
+    "provider": "groq",
+    "model_id": "openai/gpt-oss-120b",
+    "prompt_mode": "blind",
+    "effective_prompt_mode": "blind",
+    "prompt_hash": "86366946a60490628a3aa1a2518c5fbb45ce0f78",
+    "reference_pool_degraded": false,
+    "degraded_reference_policy": "noref",
+    "parse_errors": 0,
+    "usage": {
+      "calls": 39,
+      "cache_hits": 0,
+      "input_tokens": 19803,
+      "output_tokens": 6608,
+      "virtual_cost_usd": 0.01690409
+    }
+  },
+  "llm_routing": {
+    "prompt_mode": "blind",
+    "effective_prompt_mode": "blind",
+    "reference_pool_degraded": false,
+    "degraded_reference_policy": "noref",
+    "routed_to_human_queue": false,
+    "routed": 39,
+    "keys": [
+      {
+        "sample_id": 698,
+        "sample_sha1": "3547117d8065c521a037540ea296364271fe3a66",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 1094,
+        "sample_sha1": "bd6eb4084b4a155acb0e315a403ad3296c8ace2f",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 3105,
+        "sample_sha1": "23ffd7d24482ad5800373c30c17c4b4219e68b71",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 3433,
+        "sample_sha1": "93d51e6aa707a59f202358a67d57781131a22fdb",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 3972,
+        "sample_sha1": "d4cec8065c500e75d01bf9d421cad11cc4355cd3",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 4087,
+        "sample_sha1": "d8871ecd74a241ef5146513ab41150694e1ede96",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 4582,
+        "sample_sha1": "74a5d96bae1ddbdc70e33c35e801ac45770f2bd2",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 4774,
+        "sample_sha1": "c5664593f52e219204d96940a4ed179e805b6952",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 5669,
+        "sample_sha1": "5e2848cd001d4af1c28e0b39306d934e9a09e427",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 6697,
+        "sample_sha1": "e9040c1e2d1bc0d80dcab786a31cdaef4ad57f99",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 6835,
+        "sample_sha1": "8b0a828967900dd2fae867a8fa46001d096abd1d",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 6860,
+        "sample_sha1": "e3603da3d69845c3cfdc0b40f84f5afd1cb80ec4",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 7298,
+        "sample_sha1": "f08be768976cf630edfa1157dd4c23033551764f",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 7334,
+        "sample_sha1": "b39cd8dd48b29fdd641aa504f77aba35ec834389",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 7351,
+        "sample_sha1": "0076e16e9164cef2cd0f9d882615424bdaae3871",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 8800,
+        "sample_sha1": "a68205472f7e2c53aded5112a291980f6e3e6810",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 8872,
+        "sample_sha1": "feecef65b617f02c2fea657d6c6a8e05613ace0d",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 10012,
+        "sample_sha1": "0e2e7df867a5a5509e2f1c6e925ed66416886a29",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 10407,
+        "sample_sha1": "ea39aa2b6da4a8299bfa0293fb7ee370fedfe095",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 10737,
+        "sample_sha1": "3578a5e4a74e2ba453fac994e713664413ff1343",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 11619,
+        "sample_sha1": "714cdafcab60ea32d93a484b77170c4b1efd0fbf",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 12349,
+        "sample_sha1": "53d140e447f016c1980f09bf3c2c2c43bebdd558",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 12544,
+        "sample_sha1": "c8ef3266b8b837840e2edb0c8488cbe38c611fea",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 13338,
+        "sample_sha1": "aa42827b799dd919b62101cc7ec9d1375d07240d",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 13705,
+        "sample_sha1": "69e6b326dbdbd0f7d1d304214532fba7144cddc8",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 15837,
+        "sample_sha1": "564a1975cc77759d2eab0484b07b1fce266d140d",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 16174,
+        "sample_sha1": "a443652ab23df707186402aaef480cec009146dc",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 16499,
+        "sample_sha1": "d073860b8984e42002679af2cecc02b01e2d07cf",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 16646,
+        "sample_sha1": "edaa20154f46404333722c2b94b0b8435ca2a493",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 17358,
+        "sample_sha1": "0fb629df83d6574001c75bc8a15a28fc21986eae",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 17854,
+        "sample_sha1": "a92303794507081f858a1c7ded816ec0c4849e1b",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 18112,
+        "sample_sha1": "4f271a67f28eabdfb53bcac8fb9df390bad4aabc",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 18232,
+        "sample_sha1": "6d3138d357bcc2c34410c9da4ea6ac49ee5ff85f",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 18314,
+        "sample_sha1": "8143eb3431f50a1a77d0ee4c19b9f5801d5f19ec",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 18335,
+        "sample_sha1": "6f6a76761dac2879e53d240c33b82ffffbe49ccf",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 18606,
+        "sample_sha1": "e15dd36540d8b233053537fa87017e29724b2309",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 18936,
+        "sample_sha1": "2b94cf7aeefa9ba03cb032a2bba2485f2ff436fc",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 19301,
+        "sample_sha1": "458448996a88988cb9f947ce9b3adee32e55d2b4",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      },
+      {
+        "sample_id": 19492,
+        "sample_sha1": "017414296c3f427ce9165690cec679770c62e206",
+        "medoids_hash": "ae1f56e20cd5a14869b71cad09d1ea33a8f56ab3"
+      }
+    ]
+  },
+  "coords_method": "umap",
+  "cache_stats": {},
+  "embedding_chunks": {},
+  "versions": {
+    "datadoctor": "2.1.0",
+    "python": "3.11.9",
+    "numpy": "2.4.6",
+    "pandas": "3.1.2",
+    "scikit-learn": "1.9.1",
+    "torch": "2.15.0+cpu",
+    "transformers": "5.24.1"
+  },
+  "timings_s": {
+    "embedding_A": 0.0,
+    "embedding_B": 0.0,
+    "hygiene": 42.7503,
+    "oof_A": 5.223,
+    "oof_B": 0.8744,
+    "views": 5.5242,
+    "fusion": 0.0306,
+    "routing": 0.0051,
+    "llm": 115.4758,
+    "neighbours_coords": 48.1804,
+    "budget": 188.8057,
+    "write": 0.3714,
+    "total": 408.117,
+    "report": 0.3274
+  },
+  "performance_rows_per_s": {
+    "hygiene": 645.61,
+    "oof_A": 3829.22,
+    "oof_B": 22872.83,
+    "views": 3620.43,
+    "fusion": 653594.77,
+    "routing": 3921568.63,
+    "llm": 173.2,
+    "neighbours_coords": 415.11,
+    "budget": 105.93,
+    "write": 74313.41,
+    "report": 61087.35
+  },
+  "warnings": [],
+  "demo": {
+    "name": "ag_news_asym20_seed42",
+    "dev_data": false,
+    "banner": null,
+    "title": "AG News demo (20,000 training samples, 20% injected label errors)",
+    "noise": {
+      "type": "asymmetric",
+      "rate": 0.2,
+      "seed": 42,
+      "empirical_rate": 0.2
+    },
+    "llm_source": "live",
+    "built_at": "2026-12-10T14:42:54.920240+00:00"
+  }
+}

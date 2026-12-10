@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "name": "ag_news_asym20_seed42",
+  "built_at": "2026-12-10T14:42:54.920240+00:00",
+  "code": {
+    "commit": "7ca15c031bea8d9a811032bafcac02645efc6e33",
+    "uncommitted_changes": false
+  },
+  "source": {
+    "dataset": "ag_news",
+    "config": "configs/grid.yaml",
+    "dataset_settings": {
+      "modality": "text",
+      "subsample_train": 20000,
+      "data_seed": 42,
+      "backbone_A": "minilm_l6",
+      "backbone_B": "bge_small",
+      "backbone_C": "tfidf_svd384",
+      "run_llm_judge": true
+    },
+    "n_rows": 27600,
+    "n_train": 20000,
+    "n_test": 7600
+  },
+  "noise": {
+    "type": "asymmetric",
+    "rate": 0.2,
+    "seed": 42,
+    "empirical_rate": 0.2
+  },
+  "settings": {
+    "mode": "benchmark",
+    "backbone_a": "minilm_l6",
+    "backbone_b": "bge_small",
+    "model_revision": "main",
+    "knn_k": 15,
+    "knn_k_max": 50,
+    "rrf_kappa": 60,
+    "router_mode": "pairwise_v1v2",
+    "budget_cap_fraction": 0.02,
+    "delta_gap": 0.35,
+    "spread_delta": 0.3,
+    "min_u_rrf": 0.85,
+    "llm_provider": "groq",
+    "prompt_mode": "blind",
+    "degraded_reference_policy": "noref",
+    "max_rows": null,
+    "seed": 42
+  },
+  "backbones": {
+    "A": "minilm_l6",
+    "B": "bge_small"
+  },
+  "embedding_cache": {
+    "files": {
+      "A": "ag_news_01eaa9a4302f210f_minilm_l6.npy",
+      "B": "ag_news_01eaa9a4302f210f_bge_small.npy"
+    },
+    "sha256": {
+      "A": "d8549d7bc1ba01582cb78f33653f18f35446c28a21d2cc8caf4c413996c0da5f",
+      "B": "35ab8f2efb2ae775c25e215982bdd624544eaeee5af9dc863c8554a727bda744"
+    }
+  },
+  "llm": {
+    "provider": "groq",
+    "source": "live",
+    "usage": {
+      "calls": 39,
+      "cache_hits": 0,
+      "input_tokens": 19803,
+      "output_tokens": 6608,
+      "virtual_cost_usd": 0.01690409
+    }
+  },
+  "bucket_counts": {
+    "human_queue": 12200,
+    "auto_clear": 6733,
+    "auto_flag": 1028,
+    "llm_judge": 39
+  },
+  "files": {
+    "scores.parquet": "9a7f437247740b1f8014678c5b3a08d47705980ffce5f2b91fe9f935b890340a",
+    "neighbours.parquet": "22cee0007e096be1d5ca78d87afcd4431f70ce0d351145bedf44b75585e4b604",
+    "coords.parquet": "1ba8ce9a84d566612b06266252694252970b9271cabebdfb10090f23b692a318"
+  },
+  "versions": {
+    "datadoctor": "2.1.0",
+    "python": "3.11.9",
+    "numpy": "2.4.6",
+    "pandas": "3.1.2",
+    "scikit-learn": "1.9.1",
+    "torch": "2.15.0+cpu",
+    "transformers": "5.24.1"
+  },
+  "size_bytes": 9847867
+}
