@@ -9,7 +9,7 @@ from torchvision import transforms
 from torchvision.models import resnet50, ResNet50_Weights
 from transformers import AutoImageProcessor, AutoModel
 
-from datadoctor.extractors.cache import load_cached_embeddings, save_cached_embeddings
+from datadoctor.extractors.cache import load_cached_embeddings, record_cache_access, save_cached_embeddings
 
 VISION_BACKBONES = {
     "dinov2_vits14": {
@@ -33,6 +33,7 @@ def extract_vision_embeddings(
     batch_size: int = 128,
     device: Optional[str] = None,
     model_revision: str = "main",
+    cache_stats: Optional[dict] = None,
 ) -> np.ndarray:
     """Extracts L2-normalized dense vision embeddings with disk cache support.
     
@@ -51,9 +52,13 @@ def extract_vision_embeddings(
     }
     if cache_path is not None and Path(cache_path).exists():
         try:
-            return load_cached_embeddings(cache_path, expected_metadata=cache_metadata)
-        except ValueError:
-            pass  # Legacy or mismatched cache: re-extract.
+            cached = load_cached_embeddings(cache_path, expected_metadata=cache_metadata)
+            record_cache_access(cache_stats, backbone_id, "hit")
+            return cached
+        except ValueError as exc:
+            logging.getLogger(__name__).warning("Ignoring invalid embedding cache %s: %s", cache_path, exc)
+    if cache_path is not None:
+        record_cache_access(cache_stats, backbone_id, "miss")
 
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"

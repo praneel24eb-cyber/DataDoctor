@@ -4,6 +4,18 @@ import os
 from pathlib import Path
 from typing import Union
 import numpy as np
+from typing import MutableMapping, Optional
+
+
+def record_cache_access(
+    cache_stats: Optional[MutableMapping[str, dict[str, int]]], backbone: str, outcome: str
+) -> None:
+    if cache_stats is None:
+        return
+    if outcome not in {"hit", "miss"}:
+        raise ValueError(f"Unsupported cache outcome: {outcome}")
+    counts = cache_stats.setdefault(str(backbone), {"hits": 0, "misses": 0})
+    counts["hits" if outcome == "hit" else "misses"] += 1
 
 
 def compute_sha1_hash(data: Union[str, bytes, np.ndarray]) -> str:

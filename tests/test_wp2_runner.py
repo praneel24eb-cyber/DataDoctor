@@ -99,6 +99,37 @@ def test_wp2_smoke_runner_outputs_row_counts_bounds_determinism_and_b1_fix(tmp_p
     assert np.allclose(mdf[num_cols].to_numpy(), mdf2[num_cols].to_numpy(), atol=1e-9, equal_nan=True)
 
 
+def test_wp2_shared_embedding_cache_across_output_dirs_skips_extraction(tmp_path: Path, monkeypatch):
+    import json
+
+    cfg_path = Path("configs/grid_smoke.yaml")
+    cfg = load_grid_config(cfg_path)
+    cache_dir = tmp_path / "shared_embeddings"
+    calls = []
+    original = SyntheticProvider._extract_synthetic_embedding
+
+    def counting_extractor(self, *args, **kwargs):
+        calls.append(args[0])
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(SyntheticProvider, "_extract_synthetic_embedding", counting_extractor)
+    first_dir = tmp_path / "first_output"
+    second_dir = tmp_path / "second_output"
+
+    run_grid(cfg, first_dir, config_path=cfg_path, provider_override="synthetic", cache_dir=cache_dir)
+    assert sorted(calls) == ["A", "B", "C"]
+    first_manifest = json.loads((first_dir / "run_manifest.json").read_text(encoding="utf-8"))
+    assert first_manifest["embedding_cache_dir"] == str(cache_dir.resolve())
+    assert all(first_manifest["embedding_cache_stats"][f"synthetic_{r}"] == {"hits": 0, "misses": 1} for r in "ABC")
+
+    calls.clear()
+    run_grid(cfg, second_dir, config_path=cfg_path, provider_override="synthetic", cache_dir=cache_dir)
+    assert calls == []
+    second_manifest = json.loads((second_dir / "run_manifest.json").read_text(encoding="utf-8"))
+    assert second_manifest["embedding_cache_dir"] == str(cache_dir.resolve())
+    assert all(second_manifest["embedding_cache_stats"][f"synthetic_{r}"] == {"hits": 1, "misses": 0} for r in "ABC")
+
+
 def test_wp2_kill_and_resume_skips_completed_cells_and_matches_uninterrupted(tmp_path: Path, monkeypatch):
     cfg_path = Path("configs/grid_smoke.yaml")
     cfg = load_grid_config(cfg_path)

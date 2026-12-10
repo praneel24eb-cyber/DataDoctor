@@ -157,12 +157,13 @@ def run_cell(
     provider: ArtifactProvider,
     cache_dir: Path,
     cell_id: str,
+    cache_stats: Optional[dict] = None,
 ) -> CellResult:
     """Execute one benchmark cell end-to-end with timing, strict train/test isolation, and ablations."""
     timings: Dict[str, float] = {}
 
     t0 = time.perf_counter()
-    artifact = provider.load(cell, cache_dir)
+    artifact = provider.load(cell, cache_dir, cache_stats=cache_stats)
     timings["load_and_embeddings_s"] = time.perf_counter() - t0
 
     data_seed = int(artifact.meta.get("data_seed", config.get("datasets", {}).get(cell["dataset"], {}).get("data_seed", 42)))

@@ -19,6 +19,7 @@ from benchmarks.runner.io import (
     write_run_manifest,
 )
 from benchmarks.runner.providers import make_provider
+from benchmarks.runner.cache import resolve_embedding_cache_dir
 
 
 def expand_synthetic_cells(config: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -170,13 +171,15 @@ def run_grid(
     only_cells: Optional[str] = None,
     max_cells: Optional[int] = None,
     cli_args: Optional[Dict[str, Any]] = None,
+    cache_dir: str | Path | None = None,
 ) -> Dict[str, pd.DataFrame]:
     """Execute or resume a configured benchmark grid, persisting atomic per-cell outputs."""
     started_at = datetime.now(timezone.utc).isoformat()
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
     cells_dir = out_path / "cells"
-    cache_dir = out_path / ".embedding_cache"
+    resolved_cache_dir = resolve_embedding_cache_dir(out_path, cache_dir)
+    cache_stats: Dict[str, Dict[str, int]] = {}
 
     cells = expand_cells(config, datasets=datasets, only_cells=only_cells, max_cells=max_cells)
     providers: Dict[str, Any] = {}
@@ -195,7 +198,7 @@ def run_grid(
             providers[ds_name] = make_provider(
                 ds_name, config, provider_override=provider_override, data_root=Path(data_root)
             )
-        result = run_cell(cell, config, providers[ds_name], cache_dir, cell_id=cell_id)
+        result = run_cell(cell, config, providers[ds_name], resolved_cache_dir, cell_id=cell_id, cache_stats=cache_stats)
         write_cell_outputs(cell_dir, result)
         n_completed += 1
         logging.getLogger(__name__).info("Completed cell %s", cell_id)
@@ -211,5 +214,7 @@ def run_grid(
         finished_at=finished_at,
         n_cells_completed=n_completed,
         n_cells_skipped=n_skipped,
+        cache_dir=resolved_cache_dir,
+        cache_stats=cache_stats,
     )
     return outputs

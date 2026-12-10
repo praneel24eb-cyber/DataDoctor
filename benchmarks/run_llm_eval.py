@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -17,7 +18,8 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from benchmarks.run_grid import load_grid_config
-from benchmarks.runner.io import atomic_write_csv, atomic_write_json
+from benchmarks.runner.io import atomic_write_csv, atomic_write_json, write_run_manifest
+from benchmarks.runner.cache import resolve_embedding_cache_dir
 from benchmarks.runner.providers import make_provider
 from datadoctor.baselines.cleanlab_wrap import estimate_confident_joint_and_noise_rate
 from datadoctor.detectors.oof_probe import compute_oof_probabilities
@@ -248,8 +250,11 @@ def run_llm_evaluation(
     max_calls: Optional[int] = None,
     provider_override: Optional[str] = None,
     client=None,
+    cache_dir: Optional[Path] = None,
+    cli_args: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Execute E1, E2, E3, and E3b LLM Judge evaluation."""
+    run_started = datetime.now(timezone.utc).isoformat()
     if provider != "mock" and not confirm_live:
         raise ValueError(f"Live provider {provider!r} requires --confirm-live.")
 
@@ -276,7 +281,8 @@ def run_llm_evaluation(
     strategies = [str(x) for x in eval_cfg.get("routing_strategies", ["disagreement", "top_b_rrf", "random_b"])]
     clean_test_n = int(eval_cfg.get("clean_test_sample", 500))
 
-    emb_cache_dir = Path(grid_dir) / ".embedding_cache"
+    emb_cache_dir = resolve_embedding_cache_dir(grid_dir, cache_dir)
+    embedding_cache_stats: Dict[str, Dict[str, int]] = {}
     art_provider = make_provider(ds_name, config, provider_override=provider_override)
 
     # Prepare cells & routing union upfront so we can enforce --max-calls before any provider call
@@ -285,13 +291,17 @@ def run_llm_evaluation(
         for nr in noise_rates:
             for seed in seeds:
                 cell = {"dataset": ds_name, "noise_type": nt, "noise_rate": nr, "seed": seed}
-                art = art_provider.load(cell, emb_cache_dir)
+                art = art_provider.load(cell, emb_cache_dir, cache_stats=embedding_cache_stats)
                 inject_noise_into_artifact(art, nt, nr, seed=seed)
                 _score_train_artifact(art, config, seed)
                 prepared_cells.append((cell, art))
 
     # Build clean reference medoids on clean base artifact for E1b
-    clean_base = art_provider.load({"dataset": ds_name, "noise_type": "symmetric", "noise_rate": 0.20, "seed": 42}, emb_cache_dir)
+    clean_base = art_provider.load(
+        {"dataset": ds_name, "noise_type": "symmetric", "noise_rate": 0.20, "seed": 42},
+        emb_cache_dir,
+        cache_stats=embedding_cache_stats,
+    )
     _score_train_artifact(clean_base, config, seed=42)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -541,8 +551,22 @@ def run_llm_evaluation(
         **total_usage,
         "virtual_cost_usd": float(compute_virtual_cost_usd(total_usage["input_tokens"], total_usage["output_tokens"], provider_cfg)),
         "cache_db_summary": cache_db.get_token_summary(),
+        "embedding_cache_dir": str(emb_cache_dir.resolve()),
+        "embedding_cache_stats": embedding_cache_stats,
     }
     atomic_write_json(usage_out, output_dir / "llm_usage.json")
+    write_run_manifest(
+        output_dir,
+        config_path=None,
+        config=config,
+        cli_args=cli_args or {},
+        started_at=run_started,
+        finished_at=datetime.now(timezone.utc).isoformat(),
+        n_cells_completed=len(prepared_cells),
+        n_cells_skipped=0,
+        cache_dir=emb_cache_dir,
+        cache_stats=embedding_cache_stats,
+    )
     return {"e1": e1_df, "e2": e2_df, "e3": e3_df, "e3b": e3b_df, "usage": usage_out}
 
 
@@ -551,6 +575,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser.add_argument("--config", default="configs/grid.yaml")
     parser.add_argument("--grid-dir", default="reports/full")
     parser.add_argument("--output-dir", default="reports/full/llm_mock")
+    parser.add_argument("--cache-dir", help="Shared embedding cache directory (default: DATADOCTOR_CACHE_DIR or <repo>/.cache/embeddings).")
     parser.add_argument("--provider", choices=["mock", "groq", "gemini"], default="mock")
     parser.add_argument("--confirm-live", action="store_true", help="Required for groq/gemini live API calls.")
     parser.add_argument("--max-calls", type=int, help="Abort if planned uncached calls exceed this cap.")
@@ -566,6 +591,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         confirm_live=args.confirm_live,
         max_calls=args.max_calls,
         provider_override="synthetic" if args.synthetic_provider else None,
+        cache_dir=Path(args.cache_dir) if args.cache_dir else None,
+        cli_args=vars(args),
     )
     print(f"Wrote WP3 LLM evaluation outputs to {Path(args.output_dir)}")
     return 0

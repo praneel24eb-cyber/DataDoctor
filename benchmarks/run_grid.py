@@ -196,6 +196,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser.add_argument("--only-cells", help="Optional key=value filter, e.g. 'noise_type=idn,noise_rate=0.2'.")
     parser.add_argument("--max-cells", type=int, help="Optional cap on expanded cells (useful for staged/resume runs).")
     parser.add_argument("--data-root", default="data", help="Local CIFAR data directory.")
+    parser.add_argument("--cache-dir", help="Shared embedding cache directory (default: DATADOCTOR_CACHE_DIR or <repo>/.cache/embeddings).")
     parser.add_argument("--profile", nargs="?", const="reports/profile.pstats", help="Profile a single cell and save cProfile output.")
     parser.add_argument("--log-json", action="store_true", help="Emit structured JSON log records.")
     args = parser.parse_args(argv)
@@ -221,6 +222,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     config = load_grid_config(config_path)
     runner_kwargs = dict(config_path=config_path, provider_override=provider_override,
         data_root=args.data_root, datasets=args.datasets, only_cells=args.only_cells,
+        cache_dir=args.cache_dir,
         max_cells=min(args.max_cells, 1) if args.profile and args.max_cells is not None else (1 if args.profile else args.max_cells),
         cli_args=vars(args))
     if args.profile:

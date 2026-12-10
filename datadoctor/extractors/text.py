@@ -9,7 +9,7 @@ from transformers import AutoTokenizer, AutoModel
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.decomposition import TruncatedSVD
 
-from datadoctor.extractors.cache import load_cached_embeddings, save_cached_embeddings
+from datadoctor.extractors.cache import load_cached_embeddings, record_cache_access, save_cached_embeddings
 
 TEXT_BACKBONES = {
     "minilm_l6": {
@@ -43,6 +43,7 @@ def extract_text_embeddings(
     device: Optional[str] = None,
     fit_mask: Optional[np.ndarray] = None,
     model_revision: str = "main",
+    cache_stats: Optional[dict] = None,
 ) -> np.ndarray:
     """Extracts L2-normalized dense text embeddings with disk cache support.
     
@@ -68,9 +69,12 @@ def extract_text_embeddings(
             resolved_cache = resolved_cache.with_name(f"{resolved_cache.stem}_fit=train{resolved_cache.suffix}")
         if resolved_cache.exists():
             try:
-                return load_cached_embeddings(resolved_cache, expected_metadata=cache_metadata)
-            except ValueError:
-                pass  # A stale or legacy cache is never reused silently.
+                cached = load_cached_embeddings(resolved_cache, expected_metadata=cache_metadata)
+                record_cache_access(cache_stats, backbone_id, "hit")
+                return cached
+            except ValueError as exc:
+                logging.getLogger(__name__).warning("Ignoring invalid embedding cache %s: %s", resolved_cache, exc)
+        record_cache_access(cache_stats, backbone_id, "miss")
 
     if backbone_id == "tfidf_svd384":
         vectorizer = TfidfVectorizer(max_features=20000, stop_words="english")

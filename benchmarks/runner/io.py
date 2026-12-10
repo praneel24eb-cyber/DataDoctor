@@ -110,6 +110,8 @@ def write_run_manifest(
     finished_at: str,
     n_cells_completed: int,
     n_cells_skipped: int,
+    cache_dir: Optional[Path] = None,
+    cache_stats: Optional[Dict[str, Dict[str, int]]] = None,
 ) -> Path:
     """Write ``run_manifest.json`` and append a timestamped snapshot to ``manifests/``."""
     output_dir = Path(output_dir)
@@ -147,6 +149,8 @@ def write_run_manifest(
         "argv": list(sys.argv),
         "n_cells_completed_this_run": int(n_cells_completed),
         "n_cells_skipped_resume": int(n_cells_skipped),
+        "embedding_cache_dir": str(cache_dir.resolve()) if cache_dir is not None else None,
+        "embedding_cache_stats": cache_stats or {},
     }
 
     manifests_dir = output_dir / "manifests"

@@ -8,12 +8,22 @@ def estimate_confident_joint_and_noise_rate(
 ) -> Tuple[np.ndarray, float]:
     """MIT-licensed implementation of Confident Joint estimation (Northcutt et al., 2021).
     
-    Computes the joint distribution matrix C_{s, y*} and estimates noise rate:
-    \\hat{\\eta} = 1.0 - \\frac{trace(C)}{N}.
+    Computes the calibrated confident joint distribution C_{s, y*} and estimates
+    noise rate as ``1 - trace(C)``. Samples that do not exceed any class's
+    confidence threshold are omitted from the raw confident joint, as in
+    Northcutt et al. (2021).
     
     Does not require cleanlab to be installed.
     """
+    labels = np.asarray(labels, dtype=np.int64)
+    pred_probs = np.asarray(pred_probs, dtype=np.float64)
+    if pred_probs.ndim != 2:
+        raise ValueError("pred_probs must be a 2D array")
     n_samples, num_classes = pred_probs.shape
+    if labels.shape != (n_samples,):
+        raise ValueError("labels must have one entry per row of pred_probs")
+    if np.any((labels < 0) | (labels >= num_classes)):
+        raise ValueError("labels must be in [0, num_classes)")
     
     # 1. Compute per-class expected self-confidence thresholds t_j = E[p(y=j | x) | given_label = j]
     thresholds = np.zeros(num_classes, dtype=np.float64)
@@ -24,7 +34,8 @@ def estimate_confident_joint_and_noise_rate(
         else:
             thresholds[j] = 1.0 / num_classes
 
-    # 2. Count confident joint entries
+    # 2. Count confident joint entries. Samples below every class threshold
+    # are not confident for any latent class and are excluded.
     C = np.zeros((num_classes, num_classes), dtype=np.float64)
     for i in range(n_samples):
         s = labels[i]
@@ -32,19 +43,24 @@ def estimate_confident_joint_and_noise_rate(
         # Candidate classes exceeding class threshold
         above_thresh = np.where(probs_i >= thresholds)[0]
         if len(above_thresh) > 0:
-            # Pick argmax among those exceeding threshold
             best_c = above_thresh[np.argmax(probs_i[above_thresh])]
-        else:
-            best_c = np.argmax(probs_i)
-        C[s, best_c] += 1.0
+            C[s, best_c] += 1.0
 
-    # 3. Estimated noise rate is fraction of off-diagonal elements in C
-    diag_sum = np.trace(C)
-    total_samples = np.sum(C)
-    estimated_noise_rate = float(1.0 - (diag_sum / max(total_samples, 1.0)))
-    estimated_noise_rate = float(np.clip(estimated_noise_rate, 0.01, 0.90))
+    # 3. Calibrate each row to the number of examples carrying that given
+    # label, then convert counts into a joint distribution.
+    label_counts = np.bincount(labels, minlength=num_classes).astype(np.float64)
+    row_counts = C.sum(axis=1)
+    for cls in range(num_classes):
+        if row_counts[cls] > 0:
+            C[cls] *= label_counts[cls] / row_counts[cls]
+    total = C.sum()
+    C_normalized = C / total if total > 0 else C
 
-    return C, estimated_noise_rate
+    # 4. The off-diagonal mass of the calibrated joint is the estimated
+    # fraction of label errors.
+    estimated_noise_rate = float(1.0 - np.trace(C_normalized))
+
+    return C_normalized, estimated_noise_rate
 
 
 def compute_cleanlab_scores(

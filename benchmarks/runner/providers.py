@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
+import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Protocol
 
 import numpy as np
 
 from datadoctor.schema import DatasetArtifact
+from datadoctor.extractors.cache import record_cache_access
 
 
 def _normalise(values: np.ndarray) -> np.ndarray:
@@ -29,7 +32,7 @@ def _content_cache_path(
 class ArtifactProvider(Protocol):
     """Protocol returning a clean DatasetArtifact with cached A/B (and C if IDN) embeddings."""
 
-    def load(self, cell: Dict[str, Any], cache_dir: Path) -> DatasetArtifact: ...
+    def load(self, cell: Dict[str, Any], cache_dir: Path, cache_stats: Optional[dict] = None) -> DatasetArtifact: ...
 
 
 class SyntheticProvider:
@@ -41,7 +44,71 @@ class SyntheticProvider:
         self._base_cache: Optional[DatasetArtifact] = None
         self._knn_cache: Dict[str, Any] = {}
 
-    def _build_base(self) -> DatasetArtifact:
+    def _extract_synthetic_embedding(
+        self, role: str, labels: np.ndarray, n_classes: int, dim: int, sigma: float, data_seed: int
+    ) -> np.ndarray:
+        """Small deterministic stand-in for a backbone, patchable in cache tests."""
+        role_id = {"A": 101, "B": 211, "C": 307}[role]
+        rng = np.random.default_rng(np.random.SeedSequence([data_seed, role_id]))
+        centres = rng.standard_normal((n_classes, dim)).astype(np.float32)
+        if role == "B":
+            centres += 0.35 * rng.standard_normal(centres.shape).astype(np.float32)
+        centres = _normalise(centres)
+        noise_scale = sigma * (1.1 if role == "B" else 1.0)
+        if role == "C":
+            noise_scale *= 1.35
+        return _normalise(centres[labels] + noise_scale * rng.standard_normal((len(labels), dim)))
+
+    def _load_or_extract_embedding(
+        self,
+        role: str,
+        labels: np.ndarray,
+        n_classes: int,
+        dim: int,
+        sigma: float,
+        data_seed: int,
+        cache_dir: Path,
+        cache_stats: Optional[dict],
+    ) -> np.ndarray:
+        metadata = {
+            "format_version": 1,
+            "dataset": self.dataset_name,
+            "data_seed": data_seed,
+            "role": role,
+            "n_samples": len(labels),
+            "n_classes": n_classes,
+            "dim": dim,
+            "overlap_sigma": sigma,
+        }
+        key = hashlib.sha1(json.dumps(metadata, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+        path = cache_dir / f"synthetic_{self.dataset_name}_{key}_{role}.npy"
+        metadata_path = path.with_suffix(path.suffix + ".json")
+        if path.exists():
+            try:
+                actual_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                if actual_metadata != metadata:
+                    raise ValueError("cache metadata mismatch")
+                emb = np.load(path).astype(np.float32)
+                if emb.shape != (len(labels), dim):
+                    raise ValueError("cache shape mismatch")
+                record_cache_access(cache_stats, f"synthetic_{role}", "hit")
+                return emb
+            except (OSError, ValueError) as exc:
+                import logging
+
+                logging.getLogger(__name__).warning("Ignoring invalid synthetic embedding cache %s: %s", path, exc)
+        record_cache_access(cache_stats, f"synthetic_{role}", "miss")
+        emb = self._extract_synthetic_embedding(role, labels, n_classes, dim, sigma, data_seed)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp.npy")
+        np.save(tmp_path, emb.astype(np.float32))
+        os.replace(tmp_path, path)
+        tmp_meta = metadata_path.with_name(f".{metadata_path.name}.{os.getpid()}.tmp")
+        tmp_meta.write_text(json.dumps(metadata, sort_keys=True), encoding="utf-8")
+        os.replace(tmp_meta, metadata_path)
+        return emb
+
+    def _build_base(self, cache_dir: Path, cache_stats: Optional[dict] = None) -> DatasetArtifact:
         data_seed = int(self.dataset_cfg.get("data_seed", 42))
         n_train = int(self.dataset_cfg.get("subsample_train") or 240)
         n_test = int(self.dataset_cfg.get("n_test", 80))
@@ -56,15 +123,8 @@ class SyntheticProvider:
         rng.shuffle(labels[:n_train])
         rng.shuffle(labels[n_train:])
 
-        centres_a = _normalise(rng.standard_normal((n_classes, dim)))
-        # Independent rotated/projected centres for Backbone B
-        proj = rng.standard_normal((dim, dim)).astype(np.float32) / np.sqrt(dim)
-        centres_b = _normalise(centres_a @ proj + 0.35 * rng.standard_normal((n_classes, dim)))
-
-        emb_a = _normalise(centres_a[labels] + sigma * rng.standard_normal((n_total, dim)))
-        emb_b = _normalise(centres_b[labels] + (sigma * 1.1) * rng.standard_normal((n_total, dim)))
-        # Backbone C combines semantic coordinates + lexical noise for IDN generation
-        emb_c = _normalise(0.6 * emb_a + 0.8 * rng.standard_normal((n_total, dim)))
+        emb_a = self._load_or_extract_embedding("A", labels, n_classes, dim, sigma, data_seed, cache_dir, cache_stats)
+        emb_b = self._load_or_extract_embedding("B", labels, n_classes, dim, sigma, data_seed, cache_dir, cache_stats)
 
         split = np.array(["train"] * n_train + ["test"] * n_test)
         class_names = [f"c{c}" for c in range(n_classes)]
@@ -84,7 +144,7 @@ class SyntheticProvider:
             given_labels=labels.copy(),
             true_labels=labels.copy(),
             is_noisy=np.zeros(n_train, dtype=bool),
-            embeddings={"A": emb_a, "B": emb_b, "C": emb_c},
+            embeddings={"A": emb_a, "B": emb_b},
             knn_cache=self._knn_cache,
             meta={"data_seed": data_seed},
         )
@@ -97,10 +157,22 @@ class SyntheticProvider:
         artifact.validate("loaded")
         return artifact
 
-    def load(self, cell: Dict[str, Any], cache_dir: Path) -> DatasetArtifact:
+    def load(self, cell: Dict[str, Any], cache_dir: Path, cache_stats: Optional[dict] = None) -> DatasetArtifact:
         if self._base_cache is None:
-            self._base_cache = self._build_base()
+            self._base_cache = self._build_base(cache_dir, cache_stats)
         base = self._base_cache
+        if cell.get("noise_type") == "idn" and "C" not in base.embeddings:
+            data_seed = int(self.dataset_cfg.get("data_seed", 42))
+            base.embeddings["C"] = self._load_or_extract_embedding(
+                "C",
+                base.given_labels,
+                len(base.class_names),
+                int(self.dataset_cfg.get("dim", 24)),
+                float(self.dataset_cfg.get("overlap_sigma", 0.80)),
+                data_seed,
+                cache_dir,
+                cache_stats,
+            )
         roles = ("A", "B", "C") if cell.get("noise_type") == "idn" else ("A", "B")
         embeddings = {role: base.embeddings[role].copy() for role in roles}
         art = DatasetArtifact(
@@ -140,7 +212,7 @@ class AGNewsProvider:
             self._base_artifact.meta["data_seed"] = data_seed
         return self._base_artifact
 
-    def load(self, cell: Dict[str, Any], cache_dir: Path) -> DatasetArtifact:
+    def load(self, cell: Dict[str, Any], cache_dir: Path, cache_stats: Optional[dict] = None) -> DatasetArtifact:
         from datadoctor.extractors.text import extract_text_embeddings
 
         base = self._get_base()
@@ -157,6 +229,7 @@ class AGNewsProvider:
                         fit_mask=base.train_mask,
                         model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")),
                         batch_size=int(self.dataset_cfg.get(f"backbone_{role}_batch_size", 256)),
+                        cache_stats=cache_stats,
                     )
                 else:
                     base.embeddings[backbone] = extract_text_embeddings(
@@ -165,6 +238,7 @@ class AGNewsProvider:
                         cache_path=_content_cache_path(base, backbone, cache_dir),
                         model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")),
                         batch_size=int(self.dataset_cfg.get(f"backbone_{role}_batch_size", 256)),
+                        cache_stats=cache_stats,
                     )
             embeddings[role] = base.embeddings[backbone]
 
@@ -205,7 +279,7 @@ class _CIFARBaseMixin:
         return self._images
 
     def _attach_vision_embeddings(
-        self, art: DatasetArtifact, cache_dir: Path, need_c: bool
+        self, art: DatasetArtifact, cache_dir: Path, need_c: bool, cache_stats: Optional[dict] = None
     ) -> None:
         from datadoctor.extractors.vision import extract_vision_embeddings
 
@@ -218,7 +292,7 @@ class _CIFARBaseMixin:
                 if images is None:
                     images = self._get_images()
                 self._emb_cache[backbone] = extract_vision_embeddings(images, backbone, cache_path=cpath,
-                    model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")))
+                    model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")), cache_stats=cache_stats)
             art.embeddings[role] = self._emb_cache[backbone]
 
 
@@ -229,7 +303,7 @@ class CIFAR10Provider(_CIFARBaseMixin):
         super().__init__(dataset_cfg, data_root)
         self._base: Optional[DatasetArtifact] = None
 
-    def load(self, cell: Dict[str, Any], cache_dir: Path) -> DatasetArtifact:
+    def load(self, cell: Dict[str, Any], cache_dir: Path, cache_stats: Optional[dict] = None) -> DatasetArtifact:
         if self._base is None:
             from datadoctor.io.cifar10n import load_cifar10
 
@@ -272,7 +346,7 @@ class CIFAR10Provider(_CIFARBaseMixin):
                 if images is None:
                     images = self._get_images()
                 self._emb_cache[backbone] = extract_vision_embeddings(images, backbone, cache_path=cpath,
-                    model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")))
+                    model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")), cache_stats=cache_stats)
             art.embeddings[role] = self._emb_cache[backbone]
         art.validate("loaded")
         return art
@@ -281,7 +355,7 @@ class CIFAR10Provider(_CIFARBaseMixin):
 class CIFAR10NProvider(_CIFARBaseMixin):
     """Real human-crowd noise provider for CIFAR-10N label sets."""
 
-    def load(self, cell: Dict[str, Any], cache_dir: Path) -> DatasetArtifact:
+    def load(self, cell: Dict[str, Any], cache_dir: Path, cache_stats: Optional[dict] = None) -> DatasetArtifact:
         from datadoctor.io.cifar10n import load_cifar10
         from datadoctor.extractors.vision import extract_vision_embeddings
 
@@ -307,7 +381,7 @@ class CIFAR10NProvider(_CIFARBaseMixin):
                 if images is None:
                     images = self._get_images()
                 self._emb_cache[backbone] = extract_vision_embeddings(images, backbone, cache_path=cpath,
-                    model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")))
+                    model_revision=str(self.dataset_cfg.get(f"backbone_{role}_revision", "main")), cache_stats=cache_stats)
             art.embeddings[role] = self._emb_cache[backbone]
         art.validate("loaded")
         return art
