@@ -1,0 +1,62 @@
+% Requires \usepackage{booktabs}
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lllr}
+\toprule
+Ordering & Repair mode & Review budget & Clean-test accuracy $\pm$ 95\% CI half-width \\
+\midrule
+DataDoctor RRF (V1+V2+V3) & oracle relabel & 1\% & $0.8514 \pm 0.0009$ \\
+DataDoctor RRF (V1+V2+V3) & oracle relabel & 2\% & $0.8510 \pm 0.0008$ \\
+DataDoctor RRF (V1+V2+V3) & oracle relabel & 5\% & $0.8523 \pm 0.0010$ \\
+DataDoctor RRF (V1+V2+V3) & oracle relabel & 10\% & $0.8563 \pm 0.0009$ \\
+DataDoctor RRF (V1+V2+V3) & oracle relabel & 20\% & $0.8673 \pm 0.0007$ \\
+DataDoctor RRF (V1+V2+V3) & remove & 1\% & $0.8509 \pm 0.0010$ \\
+DataDoctor RRF (V1+V2+V3) & remove & 2\% & $0.8500 \pm 0.0008$ \\
+DataDoctor RRF (V1+V2+V3) & remove & 5\% & $0.8497 \pm 0.0010$ \\
+DataDoctor RRF (V1+V2+V3) & remove & 10\% & $0.8508 \pm 0.0010$ \\
+DataDoctor RRF (V1+V2+V3) & remove & 20\% & $0.8563 \pm 0.0010$ \\
+DataDoctor RRF (V1+V2+V3) & ensemble argmax relabel & 1\% & $0.8517 \pm 0.0009$ \\
+DataDoctor RRF (V1+V2+V3) & ensemble argmax relabel & 2\% & $0.8512 \pm 0.0008$ \\
+DataDoctor RRF (V1+V2+V3) & ensemble argmax relabel & 5\% & $0.8510 \pm 0.0009$ \\
+DataDoctor RRF (V1+V2+V3) & ensemble argmax relabel & 10\% & $0.8527 \pm 0.0009$ \\
+DataDoctor RRF (V1+V2+V3) & ensemble argmax relabel & 20\% & $0.8586 \pm 0.0010$ \\
+Cleanlab & oracle relabel & 1\% & $0.8513 \pm 0.0009$ \\
+Cleanlab & oracle relabel & 2\% & $0.8509 \pm 0.0009$ \\
+Cleanlab & oracle relabel & 5\% & $0.8514 \pm 0.0006$ \\
+Cleanlab & oracle relabel & 10\% & $0.8564 \pm 0.0008$ \\
+Cleanlab & oracle relabel & 20\% & $0.8679 \pm 0.0004$ \\
+Cleanlab & remove & 1\% & $0.8512 \pm 0.0009$ \\
+Cleanlab & remove & 2\% & $0.8504 \pm 0.0010$ \\
+Cleanlab & remove & 5\% & $0.8500 \pm 0.0009$ \\
+Cleanlab & remove & 10\% & $0.8529 \pm 0.0010$ \\
+Cleanlab & remove & 20\% & $0.8582 \pm 0.0008$ \\
+Cleanlab & ensemble argmax relabel & 1\% & $0.8510 \pm 0.0009$ \\
+Cleanlab & ensemble argmax relabel & 2\% & $0.8505 \pm 0.0009$ \\
+Cleanlab & ensemble argmax relabel & 5\% & $0.8503 \pm 0.0009$ \\
+Cleanlab & ensemble argmax relabel & 10\% & $0.8535 \pm 0.0011$ \\
+Cleanlab & ensemble argmax relabel & 20\% & $0.8589 \pm 0.0008$ \\
+Random & oracle relabel & 1\% & $0.8537 \pm 0.0008$ \\
+Random & oracle relabel & 2\% & $0.8550 \pm 0.0009$ \\
+Random & oracle relabel & 5\% & $0.8587 \pm 0.0009$ \\
+Random & oracle relabel & 10\% & $0.8637 \pm 0.0009$ \\
+Random & oracle relabel & 20\% & $0.8713 \pm 0.0005$ \\
+Random & remove & 1\% & $0.8524 \pm 0.0009$ \\
+Random & remove & 2\% & $0.8519 \pm 0.0010$ \\
+Random & remove & 5\% & $0.8511 \pm 0.0009$ \\
+Random & remove & 10\% & $0.8503 \pm 0.0010$ \\
+Random & remove & 20\% & $0.8485 \pm 0.0010$ \\
+Random & ensemble argmax relabel & 1\% & $0.8512 \pm 0.0010$ \\
+Random & ensemble argmax relabel & 2\% & $0.8504 \pm 0.0010$ \\
+Random & ensemble argmax relabel & 5\% & $0.8468 \pm 0.0009$ \\
+Random & ensemble argmax relabel & 10\% & $0.8404 \pm 0.0011$ \\
+Random & ensemble argmax relabel & 20\% & $0.8239 \pm 0.0013$ \\
+No repair & -- & 0\% & $0.8523 \pm 0.0009$ \\
+Clean-label reference & -- & -- & Missing from generated files \\
+\bottomrule
+\end{tabular}
+\caption{Clean-test accuracy across review budgets and score orderings.}
+\label{tab:agnews-budget}
+\begin{minipage}{0.98\linewidth}\footnotesize 10 seeds / 90 cell-seed runs per curve; average nine conditions within seed, then t-based 95\% CI across seeds. Budget 0 is no-repair accuracy. Clean-label-trained reference accuracy is absent from generated files.\end{minipage}
+\end{table}

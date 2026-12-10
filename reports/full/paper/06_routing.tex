@@ -1,0 +1,58 @@
+% Requires \usepackage{booktabs}
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrr}
+\toprule
+Default pairwise-router bucket & Mean samples per cell $\pm$ 95\% CI half-width & True-noise rate $\pm$ 95\% CI half-width \\
+\midrule
+Auto flag & $1270.4444 \pm 10.4657$ & $0.8648 \pm 0.0037$ \\
+LLM judge & $133.2778 \pm 1.5707$ & $0.3420 \pm 0.0239$ \\
+Human queue & $10740.7556 \pm 31.6462$ & $0.3132 \pm 0.0015$ \\
+Auto clear & $7855.5222 \pm 34.3943$ & $0.0118 \pm 0.0010$ \\
+\bottomrule
+\end{tabular}
+\caption{Routing bucket sizes and empirical noise rates.}
+\label{tab:agnews-routing-buckets}
+\begin{minipage}{0.98\linewidth}\footnotesize Default pairwise\_v1v2 router at 2\% budget, n\_train=20,000/cell. 10 seeds / 90 cell-seed runs; average nine conditions within seed, then t-based 95\% CI.\end{minipage}
+\end{table}
+
+% Requires \usepackage{booktabs}
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrr}
+\toprule
+Equal-size strategy & Precision $\pm$ 95\% CI half-width & Recall $\pm$ 95\% CI half-width \\
+\midrule
+Disagreement & $0.3291 \pm 0.0109$ & $0.0114 \pm 0.0002$ \\
+Top-B RRF & $0.7267 \pm 0.0613$ & $0.0138 \pm 0.0003$ \\
+Random-B & $0.2427 \pm 0.0638$ & $0.0067 \pm 0.0003$ \\
+\bottomrule
+\end{tabular}
+\caption{Equal-size routing precision and recall.}
+\label{tab:agnews-routing-strategies}
+\begin{minipage}{0.98\linewidth}\footnotesize Default pairwise router; the three strategies use the same n\_routed in each cell. 10 seeds and 90 cell-seed runs (9 conditions x 10 seeds); CIs are t-based over seed-level averages.\end{minipage}
+\end{table}
+
+% Requires \usepackage{booktabs}
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrlcr}
+\toprule
+Metric & Pooled contrast & Mean difference & 95\% seed-bootstrap CI & Wins/losses & Holm p \\
+\midrule
+precision & Disagreement minus Top-B RRF & -0.3977 & [-0.4512, -0.3399] & 0/10 & 0.003906 \\
+precision & Disagreement minus Random-B & +0.0864 & [+0.0333, +0.1313] & 8/2 & 0.01367 \\
+recall & Disagreement minus Top-B RRF & -0.0024 & [-0.0027, -0.0021] & 0/10 & 0.003906 \\
+recall & Disagreement minus Random-B & +0.0046 & [+0.0044, +0.0049] & 10/0 & 0.003906 \\
+\bottomrule
+\end{tabular}
+\caption{Pooled paired routing tests.}
+\label{tab:agnews-routing-tests}
+\begin{minipage}{0.98\linewidth}\footnotesize Difference is disagreement minus comparator, averaged over nine conditions within each of 10 independent seeds (90 condition-seed observations). CIs are 10,000-draw seed bootstrap; p is exact two-sided sign-flip; Holm adjustment across two contrasts per metric.\end{minipage}
+\end{table}

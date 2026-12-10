@@ -1,0 +1,22 @@
+% Requires \usepackage{booktabs}
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrr}
+\toprule
+Fusion / view & AUROC (mean $\pm$ 95\% CI half-width) & AUPRC (mean $\pm$ 95\% CI half-width) \\
+\midrule
+V1 & $0.9368 \pm 0.0011$ & $0.7818 \pm 0.0032$ \\
+V2 & $0.9238 \pm 0.0016$ & $0.7684 \pm 0.0026$ \\
+V3 & $0.9449 \pm 0.0014$ & $0.8019 \pm 0.0033$ \\
+V1 + V2 & $0.9420 \pm 0.0011$ & $0.7953 \pm 0.0030$ \\
+V1 + V3 & $0.9458 \pm 0.0010$ & $0.8003 \pm 0.0031$ \\
+V2 + V3 & $0.9458 \pm 0.0011$ & $0.8049 \pm 0.0030$ \\
+V1 + V2 + V3 (RRF) & $0.9477 \pm 0.0010$ & $0.8055 \pm 0.0030$ \\
+\bottomrule
+\end{tabular}
+\caption{Single-view and reciprocal-rank fusion ablation.}
+\label{tab:agnews-fusion}
+\begin{minipage}{0.98\linewidth}\footnotesize 10 seeds; 90 cell-seed runs per method; macro-average over nine conditions within seed, t-based 95\% CI. RRF default k=15, $\kappa$=60.\end{minipage}
+\end{table}

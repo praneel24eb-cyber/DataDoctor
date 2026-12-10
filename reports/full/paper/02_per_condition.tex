@@ -1,0 +1,33 @@
+% Requires \usepackage{booktabs}
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lllrrrrr}
+\toprule
+Noise type & Rate & Method & AUROC (mean $\pm$ 95\% CI half-width) & AUPRC (mean $\pm$ 95\% CI half-width) & P@5\% (mean $\pm$ 95\% CI half-width) & R@5\% (mean $\pm$ 95\% CI half-width) & F1@$\hat{\eta}$ (mean $\pm$ 95\% CI half-width) \\
+\midrule
+asymmetric & 10\% & DataDoctor RRF (V1+V2+V3) & $0.9727 \pm 0.0009$ & $0.6731 \pm 0.0044$ & $0.7196 \pm 0.0043$ & $0.3598 \pm 0.0021$ & $0.7605 \pm 0.0038$ \\
+asymmetric & 10\% & Mean percentile & $0.9763 \pm 0.0009$ & $0.7259 \pm 0.0035$ & $0.7746 \pm 0.0028$ & $0.3873 \pm 0.0014$ & $0.7639 \pm 0.0033$ \\
+asymmetric & 20\% & DataDoctor RRF (V1+V2+V3) & $0.9516 \pm 0.0005$ & $0.6974 \pm 0.0027$ & $0.6191 \pm 0.0042$ & $0.1548 \pm 0.0010$ & $0.8230 \pm 0.0014$ \\
+asymmetric & 20\% & Mean percentile & $0.9597 \pm 0.0004$ & $0.7427 \pm 0.0026$ & $0.7005 \pm 0.0065$ & $0.1751 \pm 0.0016$ & $0.8356 \pm 0.0017$ \\
+asymmetric & 40\% & DataDoctor RRF (V1+V2+V3) & $0.8345 \pm 0.0022$ & $0.6478 \pm 0.0026$ & $0.5074 \pm 0.0076$ & $0.0634 \pm 0.0010$ & $0.7498 \pm 0.0036$ \\
+asymmetric & 40\% & Mean percentile & $0.8584 \pm 0.0022$ & $0.6859 \pm 0.0031$ & $0.5452 \pm 0.0097$ & $0.0682 \pm 0.0012$ & $0.7747 \pm 0.0035$ \\
+idn & 10\% & DataDoctor RRF (V1+V2+V3) & $0.9756 \pm 0.0017$ & $0.8003 \pm 0.0111$ & $0.8418 \pm 0.0149$ & $0.4209 \pm 0.0075$ & $0.7556 \pm 0.0070$ \\
+idn & 10\% & Mean percentile & $0.9767 \pm 0.0018$ & $0.8139 \pm 0.0101$ & $0.8650 \pm 0.0146$ & $0.4325 \pm 0.0073$ & $0.7558 \pm 0.0066$ \\
+idn & 20\% & DataDoctor RRF (V1+V2+V3) & $0.9629 \pm 0.0022$ & $0.8377 \pm 0.0087$ & $0.8960 \pm 0.0124$ & $0.2240 \pm 0.0031$ & $0.8148 \pm 0.0055$ \\
+idn & 20\% & Mean percentile & $0.9639 \pm 0.0023$ & $0.8471 \pm 0.0088$ & $0.9095 \pm 0.0124$ & $0.2274 \pm 0.0031$ & $0.8139 \pm 0.0064$ \\
+idn & 40\% & DataDoctor RRF (V1+V2+V3) & $0.8900 \pm 0.0058$ & $0.8243 \pm 0.0093$ & $0.9038 \pm 0.0135$ & $0.1130 \pm 0.0017$ & $0.7802 \pm 0.0082$ \\
+idn & 40\% & Mean percentile & $0.8924 \pm 0.0061$ & $0.8299 \pm 0.0088$ & $0.9127 \pm 0.0139$ & $0.1141 \pm 0.0017$ & $0.7828 \pm 0.0089$ \\
+symmetric & 10\% & DataDoctor RRF (V1+V2+V3) & $0.9839 \pm 0.0008$ & $0.8834 \pm 0.0023$ & $0.9338 \pm 0.0048$ & $0.4669 \pm 0.0024$ & $0.7714 \pm 0.0040$ \\
+symmetric & 10\% & Mean percentile & $0.9846 \pm 0.0008$ & $0.8971 \pm 0.0021$ & $0.9459 \pm 0.0026$ & $0.4729 \pm 0.0013$ & $0.7719 \pm 0.0045$ \\
+symmetric & 20\% & DataDoctor RRF (V1+V2+V3) & $0.9820 \pm 0.0004$ & $0.9278 \pm 0.0012$ & $0.9693 \pm 0.0031$ & $0.2423 \pm 0.0008$ & $0.8579 \pm 0.0020$ \\
+symmetric & 20\% & Mean percentile & $0.9830 \pm 0.0005$ & $0.9366 \pm 0.0015$ & $0.9756 \pm 0.0024$ & $0.2439 \pm 0.0006$ & $0.8574 \pm 0.0023$ \\
+symmetric & 40\% & DataDoctor RRF (V1+V2+V3) & $0.9757 \pm 0.0006$ & $0.9573 \pm 0.0012$ & $0.9863 \pm 0.0030$ & $0.1233 \pm 0.0004$ & $0.9120 \pm 0.0011$ \\
+symmetric & 40\% & Mean percentile & $0.9779 \pm 0.0006$ & $0.9638 \pm 0.0010$ & $0.9885 \pm 0.0026$ & $0.1236 \pm 0.0003$ & $0.9122 \pm 0.0014$ \\
+\bottomrule
+\end{tabular}
+\caption{Per-condition DataDoctor RRF and mean-percentile results.}
+\label{tab:agnews-condition}
+\begin{minipage}{0.98\linewidth}\footnotesize Each row is one condition/method: 10 seeds and 10 cells per row; nine conditions / 90 cell-seed runs total. t-based 95\% CIs.\end{minipage}
+\end{table}
