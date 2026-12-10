@@ -48,6 +48,6 @@
 | Worse label | Loss self-confidence | 10 | 0.9844 &plusmn; 0.0001 | 0.9784 &plusmn; 0.0001 | 1.0000 &plusmn; 0.0000 | 0.1244 &plusmn; 0.0000 | 0.9007 &plusmn; 0.0004 |
 | Worse label | Random | 10 | 0.5001 &plusmn; 0.0015 | 0.4018 &plusmn; 0.0014 | 0.3986 &plusmn; 0.0075 | 0.0496 &plusmn; 0.0009 | 0.3793 &plusmn; 0.0019 |
 
-*CIFAR-10N; default k=15, kappa=60. Each method/label-set row averages 10 seeds; 30 cells per method across the three label sets, 30 distinct cells total per method. CIs use the seed as the independent unit.*
+*CIFAR-10N; default k=15, kappa=60. Each method/label-set row averages 10 seeds; 30 cells per method across the three label sets, 30 distinct cells total per method. CIs use the seed as the independent unit.* CIFAR-10N labels and embeddings are fixed; seeds vary only the out-of-fold partition, so seed-level CIs and p-values reflect fold variability, not independent data replicates. Zero-variance counts among 15 methods (AUROC, AUPRC, Precision@5%, Recall@5%, F1@eta_hat): Aggre label 1, 4, 0, 3, 0; Random label 1 2, 1, 10, 1, 0; Worse label 2, 3, 10, 3, 0.
 
 *Source: `reports/full/method_results.csv`.*

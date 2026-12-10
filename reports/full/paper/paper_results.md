@@ -171,35 +171,35 @@ Each table has a companion booktabs LaTeX file.
 
 | Default pairwise-router bucket | Mean samples per cell +/- 95% CI half-width | True-noise rate +/- 95% CI half-width |
 | --- | --- | --- |
-| Auto flag | 1270.4444 +/- 10.4657 | 0.8648 +/- 0.0037 |
-| LLM judge | 133.2778 +/- 1.5707 | 0.3420 +/- 0.0239 |
-| Human queue | 10740.7556 +/- 31.6462 | 0.3132 +/- 0.0015 |
-| Auto clear | 7855.5222 +/- 34.3943 | 0.0118 +/- 0.0010 |
+| Auto flag | 1267.8025 +/- 9.7916 | 0.8650 +/- 0.0042 |
+| LLM judge | 133.4321 +/- 1.7453 | 0.3467 +/- 0.0244 |
+| Human queue | 10738.6667 +/- 35.6630 | 0.3136 +/- 0.0011 |
+| Auto clear | 7860.0988 +/- 37.3814 | 0.0114 +/- 0.0005 |
 
-*Default pairwise_v1v2 router at 2% budget, n_train=20,000/cell. 10 seeds / 90 cell-seed runs; average nine conditions within seed, then t-based 95% CI.*
+*Default pairwise_v1v2 router at 2% budget, n_train=20,000/cell. 9 seeds (43-51) / 81 cell-seed runs; seed 42 is the validation seed and excluded from router comparisons. Average nine conditions within each seed, then t-based 95% CI.*
 
 ### Equal-size routing strategies
 
 | Equal-size strategy | Precision +/- 95% CI half-width | Recall +/- 95% CI half-width |
 | --- | --- | --- |
-| Disagreement | 0.3291 +/- 0.0109 | 0.0114 +/- 0.0002 |
-| Top-B RRF | 0.7267 +/- 0.0613 | 0.0138 +/- 0.0003 |
-| Random-B | 0.2427 +/- 0.0638 | 0.0067 +/- 0.0003 |
+| Disagreement | 0.3323 +/- 0.0092 | 0.0114 +/- 0.0002 |
+| Top-B RRF | 0.7199 +/- 0.0676 | 0.0137 +/- 0.0003 |
+| Random-B | 0.2506 +/- 0.0698 | 0.0068 +/- 0.0002 |
 
-*Default pairwise router; the three strategies use the same n_routed in each cell. 10 seeds and 90 cell-seed runs (9 conditions x 10 seeds); CIs are t-based over seed-level averages.*
+*Default pairwise router; the three strategies use the same n_routed in each cell. 9 seeds (43-51) and 81 cell-seed runs (9 conditions x 9 seeds); CIs are t-based over seed-level averages.*
 
 ### Pooled paired routing tests
 
 | Metric | Pooled contrast | Mean difference | 95% seed-bootstrap CI | Wins/losses | Holm p |
 | --- | --- | --- | --- | --- | --- |
-| precision | Disagreement minus Top-B RRF | -0.3977 | [-0.4512, -0.3399] | 0/10 | 0.003906 |
-| precision | Disagreement minus Random-B | +0.0864 | [+0.0333, +0.1313] | 8/2 | 0.01367 |
-| recall | Disagreement minus Top-B RRF | -0.0024 | [-0.0027, -0.0021] | 0/10 | 0.003906 |
-| recall | Disagreement minus Random-B | +0.0046 | [+0.0044, +0.0049] | 10/0 | 0.003906 |
+| precision | Disagreement minus Top-B RRF | -0.3631 | [-0.3853, -0.3394] | 0/9 | 0.007812 |
+| precision | Disagreement minus Random-B | +0.1500 | [+0.1383, +0.1606] | 9/0 | 0.007812 |
+| recall | Disagreement minus Top-B RRF | -0.0043 | [-0.0047, -0.0039] | 0/9 | 0.007812 |
+| recall | Disagreement minus Random-B | +0.0073 | [+0.0072, +0.0074] | 9/0 | 0.007812 |
 
-*Difference is disagreement minus comparator, averaged over nine conditions within each of 10 independent seeds (90 condition-seed observations). CIs are 10,000-draw seed bootstrap; p is exact two-sided sign-flip; Holm adjustment across two contrasts per metric.*
+*Difference is disagreement minus comparator, averaged over the nine conditions within each of 9 independent seeds (81 condition-seed observations). CIs are 10,000-draw seed bootstrap; p is exact two-sided sign-flip; Holm adjustment across two contrasts per metric. These comparisons use seeds 43-51; seed 42 is held out as the router validation seed, matching `stats/routing_paired.csv`.*
 
-*Source: reports/full/routing_results.csv. Pooled comparisons were recomputed from the recorded seed-level rows. The existing stats/routing_paired.csv reports 9 independent units; this table uses all 10 seeds (42-51) present in the raw routing file.*
+*Source: reports/full/routing_results.csv and reports/full/stats/routing_paired.csv.*
 
 ## 7. Budget curves
 
@@ -251,11 +251,33 @@ Each table has a companion booktabs LaTeX file.
 | Random | ensemble argmax relabel | 10% | 0.8404 +/- 0.0011 |
 | Random | ensemble argmax relabel | 20% | 0.8239 +/- 0.0013 |
 | No repair | - | 0% | 0.8523 +/- 0.0009 |
-| Clean-label reference | - | - | Missing from generated files |
+| Clean-label reference | - | - | 0.8903 (single fixed split; no CI) |
 
-*10 seeds / 90 cell-seed runs per curve; average nine conditions within seed, then t-based 95% CI across seeds. Budget 0 is no-repair accuracy. Clean-label-trained reference accuracy is absent from generated files.*
+*10 seeds / 90 cell-seed runs per curve; average nine conditions within seed, then t-based 95% CI across seeds. Budget 0 is no-repair accuracy. The clean-label reference was computed once with backbone A, the same fixed train/test split, and clean training labels from the cached embedding and dataset artifacts; it is not a grid result and has no seed-level CI.*
 
 *Source: reports/full/budget_curves.csv.*
+
+### Cell diagnostic: asymmetric noise, 20%, seed 42 (oracle relabel)
+
+| Ordering | Budget | Samples repaired | Repaired samples truly noisy | Clean-test accuracy |
+| --- | ---: | ---: | ---: | ---: |
+| RRF (V1+V2+V3) | 1% | 200 | 88 | 0.875000 |
+| RRF (V1+V2+V3) | 2% | 400 | 194 | 0.874211 |
+| RRF (V1+V2+V3) | 5% | 1,000 | 625 | 0.874079 |
+| RRF (V1+V2+V3) | 10% | 2,000 | 1,478 | 0.876579 |
+| RRF (V1+V2+V3) | 20% | 4,000 | 3,083 | 0.883289 |
+| Cleanlab | 1% | 200 | 143 | 0.875395 |
+| Cleanlab | 2% | 400 | 312 | 0.874342 |
+| Cleanlab | 5% | 1,000 | 818 | 0.874342 |
+| Cleanlab | 10% | 2,000 | 1,670 | 0.877763 |
+| Cleanlab | 20% | 4,000 | 3,133 | 0.886184 |
+| Random | 1% | 200 | 39 | 0.876053 |
+| Random | 2% | 400 | 83 | 0.876184 |
+| Random | 5% | 1,000 | 212 | 0.876579 |
+| Random | 10% | 2,000 | 421 | 0.877763 |
+| Random | 20% | 4,000 | 819 | 0.878947 |
+
+*The shared 0% no-repair accuracy for this cell is 0.875526. Repaired-sample counts are floor(budget x 20,000); true-noisy counts are recovered from the saved R(b) and the cell's 4,000 known noisy training labels. The clean-label reference accuracy is 0.890263 on the same fixed split and cached backbone A embeddings.*
 
 ## 8. k/kappa ablation
 
@@ -344,7 +366,7 @@ Each table has a companion booktabs LaTeX file.
 | Worse label | Loss self-confidence | 10 | 0.9844 &plusmn; 0.0001 | 0.9784 &plusmn; 0.0001 | 1.0000 &plusmn; 0.0000 | 0.1244 &plusmn; 0.0000 | 0.9007 &plusmn; 0.0004 |
 | Worse label | Random | 10 | 0.5001 &plusmn; 0.0015 | 0.4018 &plusmn; 0.0014 | 0.3986 &plusmn; 0.0075 | 0.0496 &plusmn; 0.0009 | 0.3793 &plusmn; 0.0019 |
 
-*CIFAR-10N; default k=15, kappa=60. Each method/label-set row averages 10 seeds; 30 cells per method across the three label sets, 30 distinct cells total per method. CIs use the seed as the independent unit.*
+*CIFAR-10N; default k=15, kappa=60. Each method/label-set row averages 10 seeds; 30 cells per method across the three label sets, 30 distinct cells total per method. CIs use the seed as the independent unit.* CIFAR-10N labels and embeddings are fixed; seeds vary only the out-of-fold partition, so seed-level CIs and p-values reflect fold variability, not independent data replicates. Among the 15 methods, zero-variance method counts (AUROC, AUPRC, Precision@5%, Recall@5%, F1@eta_hat) are Aggre label 1, 4, 0, 3, 0; Random label 1 2, 1, 10, 1, 0; Worse label 2, 3, 10, 3, 0.
 
 *Source: `reports/full/method_results.csv`.*
 
@@ -423,7 +445,7 @@ Each table has a companion booktabs LaTeX file.
 | recall at 5pct | RRF - V2 (backbone B) | +0.0226 | [+0.0225, +0.0226] | 10/0 | 0.001953 | 0.02734 |
 | recall at 5pct | RRF - V3 | +0.0086 | [+0.0084, +0.0089] | 10/0 | 0.001953 | 0.02734 |
 
-*CIFAR-10N; paired over the three label sets within each seed (10 independent seeds, 30 cells). CIs are aggregate seed-bootstrap intervals; exact two-sided sign-flip p-values and Holm correction are from `stats/paired_vs_datadoctor.csv`.*
+*CIFAR-10N; paired over the three label sets within each seed (10 independent seeds, 30 cells). CIs are aggregate seed-bootstrap intervals; exact two-sided sign-flip p-values and Holm correction are from `stats/paired_vs_datadoctor.csv`.* CIFAR-10N labels and embeddings are fixed; seeds vary only the out-of-fold partition, so seed-level CIs and p-values reflect fold variability, not independent data replicates.
 
 ## 12. CIFAR-10N eta estimate by label set
 
@@ -433,6 +455,6 @@ Each table has a companion booktabs LaTeX file.
 | Random label 1 | 10 | 0.1723 &plusmn; 0.0000 | 0.1376 &plusmn; 0.0002 | 0.0347 &plusmn; 0.0002 |
 | Worse label | 10 | 0.4021 &plusmn; 0.0000 | 0.3588 &plusmn; 0.0002 | 0.0433 &plusmn; 0.0002 |
 
-*CIFAR-10N default RRF (k=15, kappa=60); 10 seeds per label set, 30 cells total. t-based 95% CIs across seeds.*
+*CIFAR-10N default RRF (k=15, kappa=60); 10 seeds per label set, 30 cells total. t-based 95% CIs across seeds.* CIFAR-10N labels and embeddings are fixed; seeds vary only the out-of-fold partition, so seed-level CIs and p-values reflect fold variability, not independent data replicates.
 
 *Source: `reports/full/method_results.csv`.*

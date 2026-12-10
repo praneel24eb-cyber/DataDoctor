@@ -55,5 +55,5 @@ Worse label & Random & 10 & $0.5001 \pm 0.0015$ & $0.4018 \pm 0.0014$ & $0.3986 
 \end{tabular}
 \caption{CIFAR-10N detection metrics by label set.}
 \label{tab:cifar10n-detection}
-\begin{minipage}{0.98\linewidth}\footnotesize Default k=15, $\kappa$=60; 10 seeds per label set, 30 cells total. t-based 95\% CIs across seeds.\end{minipage}
+\begin{minipage}{0.98\linewidth}\footnotesize Default k=15, $\kappa$=60; 10 seeds per label set, 30 cells total. t-based 95\% CIs across seeds. CIFAR-10N labels and embeddings are fixed; seeds vary only the out-of-fold partition, so seed-level CIs and p-values reflect fold variability, not independent data replicates. Zero-variance counts among 15 methods (AUROC, AUPRC, Precision@5\%, Recall@5\%, F1@eta_hat): Aggre label 1, 4, 0, 3, 0; Random label 1 2, 1, 10, 1, 0; Worse label 2, 3, 10, 3, 0.\end{minipage}
 \end{table}

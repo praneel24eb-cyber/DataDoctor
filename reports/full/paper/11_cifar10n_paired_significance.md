@@ -73,4 +73,4 @@
 | recall at 5pct | RRF - V2 (backbone B) | +0.0226 | [+0.0225, +0.0226] | 10/0 | 0.001953 | 0.02734 |
 | recall at 5pct | RRF - V3 | +0.0086 | [+0.0084, +0.0089] | 10/0 | 0.001953 | 0.02734 |
 
-*CIFAR-10N; paired over the three label sets within each seed (10 independent seeds, 30 cells). CIs are aggregate seed-bootstrap intervals; exact two-sided sign-flip p-values and Holm correction are from `stats/paired_vs_datadoctor.csv`.*
+*CIFAR-10N; paired over the three label sets within each seed (10 independent seeds, 30 cells). CIs are aggregate seed-bootstrap intervals; exact two-sided sign-flip p-values and Holm correction are from `stats/paired_vs_datadoctor.csv`.* CIFAR-10N labels and embeddings are fixed; seeds vary only the out-of-fold partition, so seed-level CIs and p-values reflect fold variability, not independent data replicates.
