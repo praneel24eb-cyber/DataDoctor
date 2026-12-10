@@ -233,6 +233,7 @@ Stack, folder structure, tokens and theme: exactly as in brief C2, C3 and D1–D
 - [ ] Performance notes in `run.json` (rows/s per stage) and shown on the Pipeline page.
 - [ ] Windows path safety (the user develops on Windows): no colons in run ids or file names; `pathlib` everywhere.
 - [ ] README **Demo** section: install, `datadoctor demo`, and the presenter script (§5).
+- [ ] Pin dependency versions (pandas, transformers, torch, sentence-transformers, numpy) to match the research machine before the real demo build; add a lock/constraints file.
 
 **Accept:** the whole Python suite is green, smoke grid is unchanged, Vitest and Playwright pass, and the offline demo test passes.
 
