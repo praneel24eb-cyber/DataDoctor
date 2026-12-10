@@ -38,6 +38,8 @@ def audit(
         "real-use", help="benchmark exposes latent labels for evaluation; real-use never stores them."
     ),
     max_rows: Optional[int] = typer.Option(None, help="Audit a stratified sample of at most this many rows (default: all rows)."),
+    quick: bool = typer.Option(False, help="Quick audit: a stratified 2,000-row sample (same as --max-rows 2000)."),
+    multilingual: bool = typer.Option(False, help="Use the multilingual backbone profile for non-English text."),
     llm_provider: Literal["none", "mock", "groq", "gemini"] = typer.Option("mock", help="LLM judge provider for routed samples."),
     confirm_live: bool = typer.Option(False, help="Required to allow paid live LLM calls (groq/gemini)."),
     prompt_mode: Literal["blind", "anchored"] = typer.Option("blind", help="Blind is the benchmark default."),
@@ -51,7 +53,10 @@ def audit(
     """Audit a labelled text dataset and write a run directory (runs/<run_id>/)."""
     from datadoctor import service
 
-    settings = service.AuditSettings(
+    if quick and max_rows is None:
+        max_rows = service.QUICK_AUDIT_ROWS
+    settings = service.settings_for_profile(
+        "multilingual" if multilingual else "english",
         mode=mode,
         llm_provider=llm_provider,
         prompt_mode=prompt_mode,
@@ -93,6 +98,10 @@ def audit(
                 f"label column '{mapping.label_col}'"
                 + (f", split column '{mapping.split_col}'" if mapping.split_col else "")
             )
+            plan = service.plan_audit(inspection, mapping, settings, cache_dir=cache_dir, runs_dir=runs_dir)
+            console.print(("[bold yellow]" if plan.needs_choice else "[dim]") + plan.message + ("[/bold yellow]" if plan.needs_choice else "[/dim]"))
+            if plan.needs_choice:
+                console.print("[yellow]Running the full audit; stop it with Ctrl+C and rerun with --quick for the sample.[/yellow]")
             result = service.run_audit(
                 dataset, mapping, settings, runs_dir=runs_dir, cache_dir=cache_dir,
                 confirm_live=confirm_live, progress_cb=_progress, inspection=inspection,
@@ -133,8 +142,9 @@ def inspect(
     id_col: Optional[str] = typer.Option(None, help="Override the suggested id column."),
     join_text: Optional[str] = typer.Option(None, help="Join these comma-separated columns as the text, e.g. title,description."),
     header: Optional[bool] = typer.Option(None, "--header/--no-header", help="Force header-row detection for CSV/TSV (default: auto)."),
+    cache_dir: Optional[str] = typer.Option(None, help="Shared embedding cache, for the size estimate."),
 ):
-    """Show the detected format, suggested columns and validation report, without auditing."""
+    """Show the detected format, suggested columns, validation report and size estimate, without auditing."""
     from datadoctor import service
 
     try:
@@ -176,7 +186,14 @@ def inspect(
     console.print(f"Texts over {report.max_tokens} tokens: {report.long_texts} ({report.token_count_method})")
     for warning in report.warnings:
         console.print(f"[bold yellow]WARNING:[/bold yellow] {warning}")
+    if report.language:
+        lang = report.language
+        console.print(
+            f"Language check ({lang['method']}): {lang['non_english_fraction']:.0%} of {lang['texts_checked']} checked texts look non-English"
+        )
     if report.can_audit_labels:
+        plan = service.plan_audit(inspection, mapping, cache_dir=cache_dir)
+        console.print(f"Size: {plan.message}")
         console.print("[bold green]Ready for a label audit.[/bold green]")
     else:
         console.print(f"[bold yellow]{report.blocking_reason}[/bold yellow]")

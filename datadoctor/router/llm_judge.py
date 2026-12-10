@@ -77,6 +77,11 @@ class DeterministicMockLLMClient:
         return json.dumps({"label": label, "confidence": 0.85, "rationale": "Deterministic offline classification."}), 80, 30
 
 
+def _reference_line(class_name: str, text: str) -> str:
+    clean_text = " ".join(str(text).split())[:500]
+    return f'- [{class_name}]: "{clean_text}"'
+
+
 def _train_texts(artifact: DatasetArtifact) -> List[str]:
     return [text for text, is_train in zip(artifact.raw_references, artifact.train_mask) if is_train]
 
@@ -176,8 +181,7 @@ def extract_clean_medoids(
         chosen = int(candidates[np.argmax(vectors @ centroid)])
         medoids.append(chosen)
         medoid_hashes.append(str(hashes[chosen]))
-        clean_text = " ".join(str(texts[chosen]).split())[:500]
-        lines.append(f'- [{class_name}]: "{clean_text}"')
+        lines.append(_reference_line(class_name, texts[chosen]))
         per_class_status[class_name] = {
             "tier": tier_used,
             "status": status_label,
@@ -266,8 +270,16 @@ def run_llm_judge(
     llm_config: Optional[Dict[str, Any]] = None,
     rate_limiter: Optional[TokenBucketRateLimiter] = None,
     prompt_template_override: Optional[str] = None,
+    max_reference_classes: Optional[int] = None,
 ) -> DatasetArtifact:
-    """Judge train-local routes, using blind (default), anchored, or reference-free prompts."""
+    """Judge train-local routes, using blind (default), anchored, or reference-free prompts.
+
+    ``max_reference_classes`` (product, many-class datasets): when the dataset
+    has more classes than this, each prompt's reference block holds only the
+    medoids of the classes nearest to the sample (backbone-A cosine to each
+    class medoid). The class list in the prompt is unchanged. ``None`` (the
+    default, used by the research runner) keeps the full block.
+    """
     if artifact.modality != "text" and not allow_vision_stretch:
         raise ValueError("LLM Judge in MVP is scoped strictly to text datasets (AG News).")
     if artifact.route_bucket is None:
@@ -298,7 +310,7 @@ def run_llm_judge(
     labels = artifact.given_labels[artifact.train_mask]
     hashes = artifact.sha1_hashes[artifact.train_mask]
 
-    _, references, medoids_hash, ref_pool_status = extract_clean_medoids(artifact)
+    medoid_indices, references, medoids_hash, ref_pool_status = extract_clean_medoids(artifact)
     reference_pool_degraded = bool(ref_pool_status["degraded"])
     if reference_pool_degraded:
         warnings.warn(
@@ -343,6 +355,25 @@ def run_llm_judge(
     to_index = {name.casefold(): index for index, name in enumerate(artifact.class_names)}
     active_client = client or (DeterministicMockLLMClient(artifact.class_names) if provider == "mock" else None)
 
+    limit_refs = (
+        max_reference_classes is not None
+        and not reference_pool_degraded
+        and len(artifact.class_names) > int(max_reference_classes)
+    )
+    if limit_refs:
+        emb_train = np.asarray(artifact.embeddings["A"][artifact.train_mask], dtype=np.float32)
+        emb_train = emb_train / np.maximum(np.linalg.norm(emb_train, axis=1, keepdims=True), 1e-12)
+        medoid_vectors = emb_train[np.asarray(medoid_indices, dtype=np.int64)]
+
+    def _references_for(index: int) -> Tuple[str, str]:
+        if not limit_refs:
+            return references, medoids_hash
+        sims = medoid_vectors @ emb_train[index]
+        nearest = sorted(np.argsort(-sims, kind="mergesort")[: int(max_reference_classes)].tolist())
+        lines = [_reference_line(artifact.class_names[c], texts[medoid_indices[c]]) for c in nearest]
+        digest = hashlib.sha1("|".join(str(hashes[medoid_indices[c]]) for c in nearest).encode("utf-8")).hexdigest()
+        return "\n".join(lines), digest
+
     calls = 0
     cache_hits = 0
     total_input_tokens = 0
@@ -350,13 +381,14 @@ def run_llm_judge(
     parse_errors = 0
 
     for index in np.flatnonzero(buckets == "llm_judge"):
+        sample_references, sample_medoids_hash = _references_for(int(index))
         cached = cache_db.get(
-            str(hashes[index]), medoids_hash, model_id, effective_prompt_mode, prompt_hash=prompt_hash
+            str(hashes[index]), sample_medoids_hash, model_id, effective_prompt_mode, prompt_hash=prompt_hash
         )
         if cached is None:
             prompt = template.format(
                 class_names=names,
-                reference_block=references,
+                reference_block=sample_references,
                 target_text=str(texts[index]).replace('"', "\\\""),
                 given_label=artifact.class_names[int(labels[index])],
             )
@@ -380,7 +412,7 @@ def run_llm_judge(
                 lbl_for_cache = label_opt
             cache_db.put(
                 str(hashes[index]),
-                medoids_hash,
+                sample_medoids_hash,
                 model_id,
                 effective_prompt_mode,
                 prompt,
@@ -426,6 +458,8 @@ def run_llm_judge(
             "virtual_cost_usd": float(virtual_cost),
         },
     }
+    if limit_refs:
+        artifact.meta["llm_judge"]["reference_classes_per_prompt"] = int(max_reference_classes)
     return artifact
 
 

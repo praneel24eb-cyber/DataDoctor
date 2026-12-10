@@ -150,6 +150,22 @@ def main() -> None:
     csv.writer(buf_ag, quoting=csv.QUOTE_ALL, lineterminator="\n").writerows(ag_rows)
     (OUT / "ag_news_style.csv").write_text(buf_ag.getvalue(), encoding="utf-8", newline="\n")
 
+    # Rare classes: "weather" has 1 row (cannot be scored), "culture" has 3
+    # (the out-of-fold probe must drop to 3 folds).
+    rare = frame(45)
+    extra = pd.DataFrame(
+        {
+            "text": [
+                "Heavy snow closed the mountain passes overnight and more is forecast.",
+                "The museum opened a retrospective of the painter's early work.",
+                "The orchestra premiered a new symphony at the festival.",
+                "Critics praised the novel's portrait of a small fishing town.",
+            ],
+            "label": ["weather", "culture", "culture", "culture"],
+        }
+    )
+    pd.concat([rare, extra], ignore_index=True).to_csv(OUT / "rare_class.csv", index=False, lineterminator="\n")
+
     sp = frame(60)
     sp["split"] = ["train", "train", "train", "train", "val", "train", "dev", "train", "test", "train"] * 6
     sp.to_csv(OUT / "splits_val_dev.csv", index=False, lineterminator="\n")

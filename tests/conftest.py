@@ -35,3 +35,37 @@ def fake_extractor(monkeypatch) -> HashExtractor:
     fake = HashExtractor()
     monkeypatch.setattr(service, "_extract", fake)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def _pca_map_unless_marked(request, monkeypatch):
+    """UMAP (with numba compilation) is slow; tests use the PCA map unless marked `umap`."""
+    if request.node.get_closest_marker("umap") is None:
+        from datadoctor import service
+
+        monkeypatch.setattr(service, "UMAP_MIN_ROWS", 10**9)
+
+
+_LOCAL_HOSTS = ("127.0.0.1", "::1", "localhost")
+
+
+@pytest.fixture(autouse=True)
+def _offline_unless_marked_network(request, monkeypatch):
+    """Tests not marked `network` run offline: Hugging Face is told so, and any
+    outside connection fails at once instead of hanging the run."""
+    if request.node.get_closest_marker("network"):
+        yield
+        return
+    import socket
+
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
+    original = socket.socket.connect
+
+    def guarded(sock, address, *args, **kwargs):
+        if isinstance(address, tuple) and address and str(address[0]) not in _LOCAL_HOSTS:
+            raise OSError(f"network blocked in tests not marked 'network': {address!r}")
+        return original(sock, address, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded)
+    yield

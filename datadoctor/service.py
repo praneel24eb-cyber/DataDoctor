@@ -29,7 +29,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -45,6 +45,29 @@ RUN_FORMAT_VERSION = 1
 PREVIEW_ROWS = 50
 NEIGHBOURS_PER_SAMPLE = 5
 TEST_SPLIT_BUCKET = "test_split"
+TOO_RARE_BUCKET = "too_rare_to_score"
+MIN_CLASS_SIZE = universal.MIN_CLASS_SIZE  # classes with fewer train rows are not scored
+MAX_OOF_FOLDS = 5
+TINY_DATASET_ROWS = 200        # below this, scores are flagged as noisy
+LLM_MAX_CLASSES = 50           # above this, the LLM judge is disabled
+LLM_REFERENCE_CLASSES = 20     # above this, each prompt carries only the nearest classes' references
+SIZE_GUARD_ROWS = 3000         # DD8: larger uncached audits ask before running
+QUICK_AUDIT_ROWS = 2000
+EMBED_CHUNK_ROWS = 4096        # extraction checkpoint size (resume after interruption)
+UMAP_MIN_ROWS = 15
+PROFILES = {
+    "english": ("minilm_l6", "bge_small"),
+    "multilingual": ("multilingual_minilm_l12", "multilingual_e5_small"),
+}
+# Rows/second used for the size-guard estimate until this machine has measured runs.
+DEFAULT_EMBED_ROWS_PER_S = {
+    "minilm_l6": 150.0,
+    "bge_small": 60.0,
+    "multilingual_minilm_l12": 60.0,
+    "multilingual_e5_small": 60.0,
+    "tfidf_svd384": 2000.0,
+}
+MODEL_LOAD_S = 10.0
 LIVE_LLM_PROVIDERS = frozenset({"groq", "gemini"})
 LLM_PROVIDERS = frozenset({"none", "mock"}) | LIVE_LLM_PROVIDERS
 
@@ -128,6 +151,21 @@ class AuditSettings:
         if not 0.0 <= self.budget_cap_fraction <= 1.0:
             raise AuditError("budget_cap_fraction must be between 0 and 1.")
 
+    @property
+    def profile(self) -> str:
+        for name, pair in PROFILES.items():
+            if (self.backbone_a, self.backbone_b) == pair:
+                return name
+        return "custom"
+
+
+def settings_for_profile(profile: str = "english", **kwargs: Any) -> AuditSettings:
+    """AuditSettings with the backbone pair of a named profile (english | multilingual)."""
+    if profile not in PROFILES:
+        raise AuditError(f"Unknown profile {profile!r}; choose one of {sorted(PROFILES)}.")
+    a, b = PROFILES[profile]
+    return AuditSettings(backbone_a=a, backbone_b=b, **kwargs)
+
 
 def _noop_progress(stage: str, fraction: float, message: str) -> None:
     return None
@@ -186,17 +224,7 @@ def _extract(texts: List[str], backbone_id: str, *, fit_mask: Optional[np.ndarra
     return extract_text_embeddings(texts, backbone_id, cache_path=None, fit_mask=fit_mask, model_revision=model_revision)
 
 
-def get_text_embeddings(
-    artifact: DatasetArtifact,
-    backbone_id: str,
-    cache_dir: Path,
-    *,
-    namespace: str = "user_text",
-    model_revision: str = "main",
-    cache_stats: Optional[dict] = None,
-) -> np.ndarray:
-    """Load embeddings from the shared content-keyed cache, extracting only on a miss."""
-    from datadoctor.extractors.cache import load_cached_embeddings, record_cache_access, save_cached_embeddings
+def _embedding_cache_target(artifact: DatasetArtifact, backbone_id: str, cache_dir: Path, namespace: str, model_revision: str):
     from datadoctor.extractors.text import text_cache_metadata
 
     texts = [str(t) for t in artifact.raw_references]
@@ -205,6 +233,91 @@ def get_text_embeddings(
         artifact.sha1_hashes, backbone_id, cache_dir, namespace, fit_scope="fit=train" if fit_mask is not None else None
     )
     metadata = text_cache_metadata(texts, backbone_id, model_revision=model_revision, fit_mask=fit_mask)
+    return texts, fit_mask, path, metadata
+
+
+def _cache_is_valid(path: Path, metadata: Dict[str, Any]) -> bool:
+    sidecar = path.with_suffix(path.suffix + ".json")
+    if not path.exists() or not sidecar.exists():
+        return False
+    try:
+        return json.loads(sidecar.read_text(encoding="utf-8")) == metadata
+    except (OSError, json.JSONDecodeError):
+        return False
+
+
+def _partial_dir(path: Path) -> Path:
+    return path.with_name(path.stem + ".partial")
+
+
+def _extract_chunked(
+    texts: List[str],
+    backbone_id: str,
+    path: Path,
+    metadata: Dict[str, Any],
+    model_revision: str,
+    progress: Optional[Callable[[float, str], None]],
+    chunk_stats: Optional[Dict[str, int]],
+) -> np.ndarray:
+    """Extract in checkpointed chunks under ``<cache>.partial/`` so a restart resumes."""
+    partial = _partial_dir(path)
+    expected = {"metadata": metadata, "chunk_rows": EMBED_CHUNK_ROWS, "n_rows": len(texts)}
+    manifest = partial / "manifest.json"
+    if partial.exists():
+        try:
+            if json.loads(manifest.read_text(encoding="utf-8")) != expected:
+                raise ValueError("stale")
+        except (OSError, ValueError, json.JSONDecodeError):
+            shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True, exist_ok=True)
+    _atomic_write_text(manifest, json.dumps(expected, sort_keys=True))
+    n_chunks = (len(texts) + EMBED_CHUNK_ROWS - 1) // EMBED_CHUNK_ROWS
+    parts: List[np.ndarray] = []
+    resumed = 0
+    for i in range(n_chunks):
+        chunk_texts = texts[i * EMBED_CHUNK_ROWS : (i + 1) * EMBED_CHUNK_ROWS]
+        chunk_path = partial / f"chunk_{i:05d}.npy"
+        emb: Optional[np.ndarray] = None
+        if chunk_path.exists():
+            try:
+                emb = np.load(chunk_path)
+                if emb.shape[0] != len(chunk_texts):
+                    emb = None
+                else:
+                    resumed += 1
+            except (OSError, ValueError):
+                emb = None
+        if emb is None:
+            emb = np.asarray(_extract(chunk_texts, backbone_id, fit_mask=None, model_revision=model_revision), dtype=np.float32)
+            tmp = chunk_path.with_name(f".{chunk_path.name}.{os.getpid()}.tmp.npy")
+            np.save(tmp, emb)
+            os.replace(tmp, chunk_path)
+        parts.append(emb)
+        if progress is not None:
+            progress((i + 1) / n_chunks, f"{min((i + 1) * EMBED_CHUNK_ROWS, len(texts))}/{len(texts)} texts")
+    if chunk_stats is not None:
+        chunk_stats.update({"chunks": n_chunks, "resumed_chunks": resumed})
+    return np.concatenate(parts, axis=0)
+
+
+def get_text_embeddings(
+    artifact: DatasetArtifact,
+    backbone_id: str,
+    cache_dir: Path,
+    *,
+    namespace: str = "user_text",
+    model_revision: str = "main",
+    cache_stats: Optional[dict] = None,
+    progress: Optional[Callable[[float, str], None]] = None,
+    chunk_stats: Optional[Dict[str, int]] = None,
+) -> np.ndarray:
+    """Load embeddings from the shared content-keyed cache, extracting only on a miss.
+
+    Large extractions are checkpointed in chunks and resume after an interruption.
+    """
+    from datadoctor.extractors.cache import load_cached_embeddings, record_cache_access, save_cached_embeddings
+
+    texts, fit_mask, path, metadata = _embedding_cache_target(artifact, backbone_id, Path(cache_dir), namespace, model_revision)
     if path.exists():
         try:
             emb = load_cached_embeddings(path, expected_metadata=metadata)
@@ -213,8 +326,12 @@ def get_text_embeddings(
         except ValueError as exc:
             logger.warning("Ignoring invalid embedding cache %s: %s", path, exc)
     record_cache_access(cache_stats, backbone_id, "miss")
-    emb = _extract(texts, backbone_id, fit_mask=fit_mask, model_revision=model_revision)
+    if fit_mask is not None or len(texts) <= EMBED_CHUNK_ROWS:
+        emb = _extract(texts, backbone_id, fit_mask=fit_mask, model_revision=model_revision)
+    else:
+        emb = _extract_chunked(texts, backbone_id, path, metadata, model_revision, progress, chunk_stats)
     save_cached_embeddings(path, emb, metadata=metadata)
+    shutil.rmtree(_partial_dir(path), ignore_errors=True)
     # Re-load so a fresh extraction and a cache hit yield bit-identical float16-rounded arrays.
     return load_cached_embeddings(path, expected_metadata=metadata)
 
@@ -368,6 +485,107 @@ def load_dataset(
 
 
 # ---------------------------------------------------------------------------
+# Size guard (DD8)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class AuditPlan:
+    """What a full audit would cost, shown before it starts."""
+
+    n_rows: int
+    backbones: Dict[str, Dict[str, Any]]
+    estimated_seconds: float
+    estimate_source: str
+    needs_choice: bool
+    quick_rows: int
+    message: str
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def _measured_embedding_rate(backbone: str, role: str, runs_root: Path) -> Optional[float]:
+    """Median rows/s of earlier runs on this machine that actually extracted this backbone."""
+    rates = []
+    if not runs_root.exists():
+        return None
+    for run_json in runs_root.glob("*/run.json"):
+        try:
+            run = json.loads(run_json.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if run.get("backbones", {}).get(role) != backbone:
+            continue
+        if run.get("cache_stats", {}).get(backbone, {}).get("misses", 0) < 1:
+            continue
+        seconds = run.get("timings_s", {}).get(f"embedding_{role}", 0.0)
+        if seconds > 0 and run.get("n_rows"):
+            rates.append(run["n_rows"] / seconds)
+    return float(np.median(rates)) if rates else None
+
+
+def plan_audit(
+    inspection: FileInspection,
+    mapping: ColumnMapping,
+    settings: Optional[AuditSettings] = None,
+    *,
+    cache_dir: Optional[str | Path] = None,
+    runs_dir: Optional[str | Path] = None,
+    cache_namespace: str = "user_text",
+) -> AuditPlan:
+    """Size guard: above SIZE_GUARD_ROWS rows without cached embeddings, offer a quick audit.
+
+    The time is an estimate: it uses throughput measured by earlier runs on
+    this machine when there are any, and conservative defaults otherwise.
+    """
+    settings = settings or AuditSettings()
+    artifact = load_dataset(inspection, mapping, settings)
+    n = int(len(artifact.sample_ids))
+    cache_root = Path(cache_dir) if cache_dir is not None else default_cache_dir()
+    runs_root = Path(runs_dir) if runs_dir is not None else default_runs_dir()
+    backbones: Dict[str, Dict[str, Any]] = {}
+    seconds = 0.0
+    measured = []
+    for role, backbone in (("A", settings.backbone_a), ("B", settings.backbone_b)):
+        _, _, path, metadata = _embedding_cache_target(artifact, backbone, cache_root, cache_namespace, settings.model_revision)
+        cached = _cache_is_valid(path, metadata)
+        done = 0
+        partial = _partial_dir(path)
+        if not cached and partial.exists():
+            done = min(n, len(list(partial.glob("chunk_*.npy"))) * EMBED_CHUNK_ROWS)
+        rate = _measured_embedding_rate(backbone, role, runs_root)
+        measured.append(rate is not None)
+        rate = rate or DEFAULT_EMBED_ROWS_PER_S.get(backbone, 50.0)
+        rows_left = 0 if cached else n - done
+        if rows_left:
+            seconds += MODEL_LOAD_S + rows_left / rate
+        backbones[role] = {"backbone": backbone, "cached": cached, "rows_already_extracted": done, "rows_per_s": round(rate, 1)}
+    if all(measured):
+        source = "estimate from earlier runs on this machine"
+    elif any(measured):
+        source = "estimate (partly measured on this machine, partly default rates)"
+    else:
+        source = "estimate from default CPU rates (no earlier runs measured)"
+    needs_choice = n > SIZE_GUARD_ROWS and not all(b["cached"] for b in backbones.values())
+    quick = min(QUICK_AUDIT_ROWS, n)
+    if needs_choice:
+        message = (
+            f"{n:,} rows without cached embeddings: extraction takes about {seconds / 60:.0f} min ({source}). "
+            f"Run a quick audit on a stratified {quick:,}-row sample, or the full audit in the background "
+            "(it resumes from the cache if interrupted)."
+        )
+    elif seconds > 0:
+        message = f"Embedding extraction takes about {max(1.0, seconds / 60):.0f} min ({source})."
+    else:
+        message = "Embeddings are cached; the audit needs no extraction."
+    return AuditPlan(
+        n_rows=n, backbones=backbones, estimated_seconds=round(seconds, 1), estimate_source=source,
+        needs_choice=needs_choice, quick_rows=quick, message=message,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Audit
 # ---------------------------------------------------------------------------
 
@@ -380,14 +598,59 @@ class AuditResult:
     run: Dict[str, Any]
 
 
-def _probe_suggestions(artifact: DatasetArtifact) -> tuple[np.ndarray, np.ndarray]:
-    """Argmax and probability of the mean OOF probe (A+B) over train rows."""
-    probs = (np.asarray(artifact.oof_probs["A"], dtype=np.float64) + np.asarray(artifact.oof_probs["B"], dtype=np.float64)) / 2.0
-    return probs.argmax(axis=1).astype(np.int64), probs.max(axis=1).astype(np.float32)
+def oof_fold_count(class_counts: Sequence[int]) -> int:
+    """``min(5, smallest class count)`` with a floor of 2 (G3)."""
+    counts = [int(c) for c in class_counts if int(c) > 0]
+    return max(2, min(MAX_OOF_FOLDS, min(counts))) if counts else 2
+
+
+@dataclass
+class ScoringView:
+    """The scorable subset of an artifact: train rows of classes with >= MIN_CLASS_SIZE rows.
+
+    ``rows`` indexes the full artifact; ``class_map[k]`` is the full class
+    index of scoring class ``k``.
+    """
+
+    artifact: DatasetArtifact
+    rows: np.ndarray
+    class_map: np.ndarray
+    rare_classes: Dict[str, int]
+
+
+def build_scoring_view(artifact: DatasetArtifact) -> ScoringView:
+    names = list(artifact.class_names)
+    train = artifact.train_mask
+    counts = np.bincount(artifact.given_labels[train], minlength=len(names))
+    keep_classes = np.flatnonzero(counts >= MIN_CLASS_SIZE)
+    rare = {names[c]: int(counts[c]) for c in range(len(names)) if 0 < counts[c] < MIN_CLASS_SIZE}
+    if len(keep_classes) < 2:
+        raise AuditError(
+            f"Not enough data to audit labels: fewer than 2 classes have at least {MIN_CLASS_SIZE} training rows. "
+            "A hygiene scan is still possible."
+        )
+    rows = np.flatnonzero(train & np.isin(artifact.given_labels, keep_classes))
+    remap = np.full(len(names), -1, dtype=np.int64)
+    remap[keep_classes] = np.arange(len(keep_classes))
+    scoring = DatasetArtifact(
+        dataset_name=artifact.dataset_name,
+        modality="text",
+        sample_ids=artifact.sample_ids[rows],
+        split=np.full(len(rows), "train", dtype="<U5"),
+        raw_references=[artifact.raw_references[i] for i in rows],
+        sha1_hashes=artifact.sha1_hashes[rows],
+        class_names=[names[c] for c in keep_classes],
+        given_labels=remap[artifact.given_labels[rows]],
+        embeddings={k: np.asarray(v)[rows] for k, v in artifact.embeddings.items()},
+    )
+    scoring.validate("loaded")
+    return ScoringView(artifact=scoring, rows=rows, class_map=keep_classes.astype(np.int64), rare_classes=rare)
 
 
 def _coords_2d(embeddings: np.ndarray, seed: int) -> tuple[np.ndarray, str]:
-    """2D map coordinates. PCA here; P3 adds UMAP with PCA as the fallback."""
+    """2D map coordinates: UMAP (cosine, fixed random state); PCA when UMAP is unavailable or N < 15."""
+    import warnings as _warnings
+
     from sklearn.decomposition import PCA
 
     n = embeddings.shape[0]
@@ -397,19 +660,39 @@ def _coords_2d(embeddings: np.ndarray, seed: int) -> tuple[np.ndarray, str]:
         out = np.zeros((n, 2), dtype=np.float32)
         out[:, 0] = np.arange(n, dtype=np.float32)
         return out, "trivial"
-    coords = PCA(n_components=2, random_state=seed).fit_transform(np.asarray(embeddings, dtype=np.float64))
+    data = np.asarray(embeddings, dtype=np.float32)
+    if n >= UMAP_MIN_ROWS:
+        try:
+            import umap
+
+            with _warnings.catch_warnings():
+                _warnings.simplefilter("ignore")
+                reducer = umap.UMAP(
+                    n_components=2, n_neighbors=min(15, n - 1), min_dist=0.1, metric="cosine", random_state=seed
+                )
+                xy = np.asarray(reducer.fit_transform(data), dtype=np.float32)
+            if xy.shape == (n, 2) and np.isfinite(xy).all():
+                return xy, "umap"
+            logger.warning("UMAP returned non-finite coordinates; falling back to PCA.")
+        except ImportError:
+            logger.info("umap-learn is not installed; using PCA for map coordinates.")
+        except Exception as exc:  # UMAP can fail on degenerate inputs; the map still needs coordinates
+            logger.warning("UMAP failed (%s); falling back to PCA.", exc)
+    coords = PCA(n_components=2, random_state=seed).fit_transform(data.astype(np.float64))
     return coords.astype(np.float32), "pca"
 
 
-def _scores_frame(artifact: DatasetArtifact, settings: AuditSettings) -> pd.DataFrame:
+def _scores_frame(artifact: DatasetArtifact, view: ScoringView, settings: AuditSettings, llm_provider: str) -> pd.DataFrame:
+    """One row per sample of the full artifact; scoring results placed at ``view.rows``."""
+    sc = view.artifact
     names = list(artifact.class_names)
     n_total = len(artifact.sample_ids)
-    train = artifact.train_mask
-    train_idx = np.flatnonzero(train)
+    rows = view.rows
+    cmap = view.class_map
 
-    def _per_row(train_values: np.ndarray, fill: Any, dtype: Any) -> np.ndarray:
+    def _per_row(values: np.ndarray, fill: Any, dtype: Any) -> np.ndarray:
         out = np.full(n_total, fill, dtype=dtype)
-        out[train_idx] = train_values
+        out[rows] = values
         return out
 
     df = pd.DataFrame(
@@ -429,34 +712,40 @@ def _scores_frame(artifact: DatasetArtifact, settings: AuditSettings) -> pd.Data
         df["true_label"] = artifact.true_labels.astype(np.int64)
         df["true_label_name"] = [names[int(i)] for i in artifact.true_labels]
         df["is_noisy"] = df["given_label"] != df["true_label"]
-    df["scored"] = train
+    scored = np.zeros(n_total, dtype=bool)
+    scored[rows] = True
+    df["scored"] = scored
 
     for key in ("v1", "v2", "v2_B", "v3"):
-        df[f"score_{key}"] = _per_row(np.asarray(artifact.view_scores[key], dtype=np.float64), np.nan, np.float64)
-        df[f"u_{key}"] = _per_row(np.asarray(artifact.view_percentiles[key], dtype=np.float64), np.nan, np.float64)
-    df["fused_score"] = _per_row(np.asarray(artifact.fused_score, dtype=np.float64), np.nan, np.float64)
-    df["fused_rank"] = pd.array(_per_row(np.asarray(artifact.fused_rank, dtype=np.float64), np.nan, np.float64), dtype="Int64")
-    df["u_rrf"] = _per_row(np.asarray(artifact.u_rrf, dtype=np.float64), np.nan, np.float64)
-    df["route_bucket"] = _per_row(np.asarray(artifact.route_bucket).astype(object), TEST_SPLIT_BUCKET, object)
+        df[f"score_{key}"] = _per_row(np.asarray(sc.view_scores[key], dtype=np.float64), np.nan, np.float64)
+        df[f"u_{key}"] = _per_row(np.asarray(sc.view_percentiles[key], dtype=np.float64), np.nan, np.float64)
+    df["fused_score"] = _per_row(np.asarray(sc.fused_score, dtype=np.float64), np.nan, np.float64)
+    df["fused_rank"] = pd.array(_per_row(np.asarray(sc.fused_rank, dtype=np.float64), np.nan, np.float64), dtype="Int64")
+    df["u_rrf"] = _per_row(np.asarray(sc.u_rrf, dtype=np.float64), np.nan, np.float64)
+    bucket = np.where(artifact.train_mask, TOO_RARE_BUCKET, TEST_SPLIT_BUCKET).astype(object)
+    bucket[rows] = np.asarray(sc.route_bucket).astype(object)
+    df["route_bucket"] = bucket
 
-    n_train = artifact.n_train
-    llm_label = np.asarray(artifact.llm_suggested_label if artifact.llm_suggested_label is not None else np.full(n_train, -1), dtype=np.int64)
-    llm_conf = np.asarray(artifact.llm_confidence if artifact.llm_confidence is not None else np.zeros(n_train), dtype=np.float32)
-    llm_rat = list(artifact.llm_rationale) if artifact.llm_rationale is not None else [""] * n_train
-    provider = settings.llm_provider
-    llm_called = (np.asarray(artifact.route_bucket) == "llm_judge") & (provider != "none") & np.array(
+    n = sc.n_train
+    llm_label = np.asarray(sc.llm_suggested_label if sc.llm_suggested_label is not None else np.full(n, -1), dtype=np.int64)
+    llm_conf = np.asarray(sc.llm_confidence if sc.llm_confidence is not None else np.zeros(n), dtype=np.float32)
+    llm_rat = list(sc.llm_rationale) if sc.llm_rationale is not None else [""] * n
+    llm_called = (np.asarray(sc.route_bucket) == "llm_judge") & (llm_provider != "none") & np.array(
         [bool(r) or lbl >= 0 for r, lbl in zip(llm_rat, llm_label)], dtype=bool
     )
-    llm_source = np.where(llm_called, "live" if provider in LIVE_LLM_PROVIDERS else "mock", "none").astype(object)
+    llm_source = np.where(llm_called, "live" if llm_provider in LIVE_LLM_PROVIDERS else "mock", "none").astype(object)
+    llm_full = np.where(llm_label >= 0, cmap[np.clip(llm_label, 0, None)], -1)
 
-    probe_label, probe_conf = _probe_suggestions(artifact)
+    probs = (np.asarray(sc.oof_probs["A"], dtype=np.float64) + np.asarray(sc.oof_probs["B"], dtype=np.float64)) / 2.0
+    probe_full = cmap[probs.argmax(axis=1)]
     use_llm = llm_called & (llm_label >= 0)
-    suggested = np.where(use_llm, llm_label, probe_label).astype(np.int64)
-    suggestion_conf = np.where(use_llm, llm_conf, probe_conf).astype(np.float64)
+    suggested = np.where(use_llm, llm_full, probe_full).astype(np.int64)
+    suggestion_conf = np.where(use_llm, llm_conf, probs.max(axis=1)).astype(np.float64)
     suggestion_source = np.where(use_llm, "llm", "probe").astype(object)
 
-    df["llm_suggested_label"] = pd.array(_per_row(np.where(llm_label >= 0, llm_label, -1), -1, np.int64), dtype="Int64").astype("Int64")
-    df.loc[df["llm_suggested_label"] < 0, "llm_suggested_label"] = pd.NA
+    llm_values = _per_row(llm_full.astype(np.float64), np.nan, np.float64)
+    llm_values[llm_values < 0] = np.nan
+    df["llm_suggested_label"] = pd.array(llm_values, dtype="Int64")
     df["llm_confidence"] = _per_row(np.where(llm_called, llm_conf, np.nan), np.nan, np.float64)
     df["llm_rationale"] = _per_row(np.array(llm_rat, dtype=object), "", object)
     df["llm_source"] = _per_row(llm_source, "none", object)
@@ -469,27 +758,28 @@ def _scores_frame(artifact: DatasetArtifact, settings: AuditSettings) -> pd.Data
     return df
 
 
-def _neighbours_frame(artifact: DatasetArtifact) -> pd.DataFrame:
+def _neighbours_frame(view: ScoringView) -> pd.DataFrame:
     """Top-5 neighbours from the backbone-A k-NN index built for V2 (never recomputed)."""
-    knn = artifact.knn_cache["A"]
-    train_ids = artifact.sample_ids[artifact.train_mask]
-    train_labels = artifact.given_labels[artifact.train_mask]
-    names = artifact.class_names
+    sc = view.artifact
+    knn = sc.knn_cache["A"]
+    ids = sc.sample_ids
+    labels = sc.given_labels
+    names = sc.class_names
     k = min(NEIGHBOURS_PER_SAMPLE, knn.indices.shape[1])
     rows: Dict[str, list] = {k_: [] for k_ in ("sample_id", "rank", "neighbour_id", "similarity", "neighbour_label", "neighbour_label_name")}
-    for local in range(len(train_ids)):
+    for local in range(len(ids)):
         rank = 0
         for slot in range(k):
             j = int(knn.indices[local, slot])
             if j < 0 or not bool(knn.valid[local, slot]):
                 continue
             rank += 1
-            rows["sample_id"].append(int(train_ids[local]))
+            rows["sample_id"].append(int(ids[local]))
             rows["rank"].append(rank)
-            rows["neighbour_id"].append(int(train_ids[j]))
+            rows["neighbour_id"].append(int(ids[j]))
             rows["similarity"].append(float(knn.similarities[local, slot]))
-            rows["neighbour_label"].append(int(train_labels[j]))
-            rows["neighbour_label_name"].append(names[int(train_labels[j])])
+            rows["neighbour_label"].append(int(view.class_map[labels[j]]))
+            rows["neighbour_label_name"].append(names[int(labels[j])])
     out = pd.DataFrame(rows)
     return out.astype({"sample_id": np.int64, "rank": np.int64, "neighbour_id": np.int64, "similarity": np.float32, "neighbour_label": np.int64})
 
@@ -514,6 +804,27 @@ def _hygiene_frame(artifact: DatasetArtifact, report, *, labelled: bool = True) 
 
 def _write_preview(inspection: FileInspection, run_dir: Path) -> None:
     inspection.dataframe.head(PREVIEW_ROWS).to_csv(run_dir / "input_preview.csv", index=False)
+
+
+def _sub_progress(progress_cb: ProgressCallback, stage: str) -> Callable[[float, str], None]:
+    """Report progress inside one stage as a fraction of the whole pipeline."""
+    position = STAGES.index(stage)
+
+    def report(fraction: float, message: str) -> None:
+        progress_cb(stage, (position + min(max(fraction, 0.0), 1.0)) / len(STAGES), message)
+
+    return report
+
+
+def _rows_per_second(timings: Dict[str, float], n_rows: int, n_scored: int) -> Dict[str, float]:
+    """Throughput per stage (P8 performance notes); embedding stages count every row."""
+    out: Dict[str, float] = {}
+    for stage, seconds in timings.items():
+        if stage == "total" or seconds <= 0:
+            continue
+        rows = n_rows if stage in ("parse", "embedding_A", "embedding_B", "hygiene", "write") else n_scored
+        out[stage] = round(rows / seconds, 2)
+    return out
 
 
 def _stage(progress_cb: ProgressCallback, timings: Dict[str, float], stage: str, fn: Callable[[], Any], message: str) -> Any:
@@ -669,59 +980,81 @@ def run_audit_artifact(
     started = datetime.now(timezone.utc)
     t_total = time.perf_counter()
     cache_stats: Dict[str, Dict[str, int]] = {}
+    chunk_stats: Dict[str, Dict[str, int]] = {}
     final_dir, staging = _prepare_run_dir(runs_root, run_id)
     try:
         for role, backbone in (("A", settings.backbone_a), ("B", settings.backbone_b)):
             if role in artifact.embeddings:
                 timings[f"embedding_{role}"] = 0.0
                 continue
+            stage = f"embedding_{role}"
+            chunk_stats[backbone] = {}
             artifact.embeddings[role] = _stage(
                 progress,
                 timings,
-                f"embedding_{role}",
-                lambda b=backbone: get_text_embeddings(
-                    artifact, b, cache_root, namespace=cache_namespace, model_revision=settings.model_revision, cache_stats=cache_stats
+                stage,
+                lambda b=backbone, st=stage: get_text_embeddings(
+                    artifact, b, cache_root, namespace=cache_namespace, model_revision=settings.model_revision,
+                    cache_stats=cache_stats, progress=_sub_progress(progress, st), chunk_stats=chunk_stats[b],
                 ),
                 f"Embedding with backbone {role} ({backbone})",
             )
+        chunk_stats = {k: v for k, v in chunk_stats.items() if v}
 
         hygiene_report = _stage(progress, timings, "hygiene", lambda: scan_dataset_hygiene(artifact), "Scanning for duplicates and leakage")
 
-        t_mask = artifact.train_mask
-        labels_train = artifact.given_labels[t_mask]
-        n_classes = len(artifact.class_names)
+        view = build_scoring_view(artifact)
+        sc = view.artifact
+        n_scored = sc.n_train
+        if view.rare_classes:
+            listed = ", ".join(f"{k} ({v})" for k, v in sorted(view.rare_classes.items()))
+            warnings.append(
+                f"{len(view.rare_classes)} class(es) have fewer than {MIN_CLASS_SIZE} training rows and were not scored: {listed}. "
+                f"Their rows are marked '{TOO_RARE_BUCKET}'."
+            )
+        if n_scored < TINY_DATASET_ROWS:
+            warnings.append(
+                f"Only {n_scored} labelled rows were scored (fewer than {TINY_DATASET_ROWS}): treat the scores as noisy."
+            )
+        labels_train = sc.given_labels
+        n_classes = len(sc.class_names)
+        n_folds = oof_fold_count(np.bincount(labels_train, minlength=n_classes))
+        if n_folds < MAX_OOF_FOLDS:
+            warnings.append(
+                f"The smallest scored class has only {int(np.bincount(labels_train).min())} rows, "
+                f"so the out-of-fold probe used {n_folds}-fold cross-validation instead of {MAX_OOF_FOLDS}."
+            )
         for role in ("A", "B"):
-            artifact.oof_probs[role] = _stage(
+            sc.oof_probs[role] = _stage(
                 progress,
                 timings,
                 f"oof_{role}",
                 lambda r=role: compute_oof_probabilities(
-                    artifact.embeddings[r][t_mask], labels_train, n_classes, seed=settings.seed
+                    sc.embeddings[r], labels_train, n_classes, n_folds=n_folds, seed=settings.seed
                 ),
                 f"Fitting out-of-fold probe on backbone {role}",
             )
-        _, eta_hat = estimate_confident_joint_and_noise_rate(labels_train, artifact.oof_probs["A"])
-        artifact.estimated_noise_rate = float(eta_hat)
+        _, eta_hat = estimate_confident_joint_and_noise_rate(labels_train, sc.oof_probs["A"])
+        sc.estimated_noise_rate = float(eta_hat)
 
         def _views() -> None:
-            hashes_train = artifact.sha1_hashes[t_mask]
             k_max = max(settings.knn_k_max, settings.knn_k, NEIGHBOURS_PER_SAMPLE)
             for role in ("A", "B"):
-                artifact.knn_cache[role] = build_knn_index(artifact.embeddings[role][t_mask], hashes_train, k_max=k_max)
-            artifact.view_scores["v1"] = compute_v1_scores(artifact)
-            artifact.view_scores["v2"] = compute_v2_scores(artifact, "A", k=settings.knn_k)
-            artifact.view_scores["v2_B"] = compute_v2_scores(artifact, "B", k=settings.knn_k)
-            artifact.view_scores["v3"] = compute_v3_scores(artifact)
+                sc.knn_cache[role] = build_knn_index(sc.embeddings[role], sc.sha1_hashes, k_max=k_max)
+            sc.view_scores["v1"] = compute_v1_scores(sc)
+            sc.view_scores["v2"] = compute_v2_scores(sc, "A", k=settings.knn_k)
+            sc.view_scores["v2_B"] = compute_v2_scores(sc, "B", k=settings.knn_k)
+            sc.view_scores["v3"] = compute_v3_scores(sc)
 
         _stage(progress, timings, "views", _views, "Scoring views V1, V2, V3")
-        _stage(progress, timings, "fusion", lambda: compute_rrf_fusion(artifact, kappa=settings.rrf_kappa), "Fusing view ranks")
-        artifact.validate("scored")
+        _stage(progress, timings, "fusion", lambda: compute_rrf_fusion(sc, kappa=settings.rrf_kappa), "Fusing view ranks")
+        sc.validate("scored")
         _stage(
             progress,
             timings,
             "routing",
             lambda: assign_route_buckets(
-                artifact,
+                sc,
                 budget_cap_fraction=settings.budget_cap_fraction,
                 delta_gap=settings.delta_gap,
                 recompute_eta_from_confident_joint=False,
@@ -731,9 +1064,18 @@ def run_audit_artifact(
             ),
             "Routing samples",
         )
-        artifact.validate("routed")
+        sc.validate("routed")
 
-        if settings.llm_provider != "none":
+        llm_provider = settings.llm_provider
+        llm_disabled_reason: Optional[str] = None
+        if llm_provider != "none" and n_classes > LLM_MAX_CLASSES:
+            llm_disabled_reason = (
+                f"The LLM judge is off: {n_classes} classes is more than {LLM_MAX_CLASSES}, "
+                "too many to list in one prompt. Routed samples go to human review."
+            )
+            warnings.append(llm_disabled_reason)
+            llm_provider = "none"
+        if llm_provider != "none":
             from datadoctor.router.llm_judge import run_llm_judge
             from datadoctor.router.sqlite_cache import LLMCacheDB
 
@@ -744,21 +1086,27 @@ def run_audit_artifact(
                 timings,
                 "llm",
                 lambda: run_llm_judge(
-                    artifact,
-                    provider=settings.llm_provider,
+                    sc,
+                    provider=llm_provider,
                     prompt_mode=settings.prompt_mode,
                     degraded_reference_policy=policy,
                     cache_db=cache_db,
+                    max_reference_classes=LLM_REFERENCE_CLASSES,
                 ),
-                f"Asking the LLM judge ({settings.llm_provider})",
+                f"Asking the LLM judge ({llm_provider})",
             )
-            if artifact.meta.get("llm_judge", {}).get("reference_pool_degraded"):
+            if sc.meta.get("llm_judge", {}).get("reference_pool_degraded"):
                 warnings.append("LLM reference pool degraded: at least one class had no trusted reference example.")
+            if sc.meta.get("llm_judge", {}).get("reference_classes_per_prompt"):
+                warnings.append(
+                    f"{n_classes} classes: each LLM prompt shows reference examples for the {LLM_REFERENCE_CLASSES} nearest classes only."
+                )
         else:
             timings["llm"] = 0.0
 
         def _neighbours_coords() -> tuple[pd.DataFrame, pd.DataFrame, str]:
-            neighbours = _neighbours_frame(artifact)
+            neighbours = _neighbours_frame(view)
+            t_mask = artifact.train_mask
             xy, method = _coords_2d(artifact.embeddings["A"][t_mask], settings.seed)
             coords = pd.DataFrame(
                 {"sample_id": artifact.sample_ids[t_mask].astype(np.int64), "x": xy[:, 0], "y": xy[:, 1]}
@@ -770,7 +1118,7 @@ def run_audit_artifact(
         )
 
         def _write() -> Dict[str, Any]:
-            scores = _scores_frame(artifact, settings)
+            scores = _scores_frame(artifact, view, settings, llm_provider)
             scores.to_parquet(staging / "scores.parquet", index=False)
             neighbours.to_parquet(staging / "neighbours.parquet", index=False)
             coords.to_parquet(staging / "coords.parquet", index=False)
@@ -779,13 +1127,16 @@ def run_audit_artifact(
                 staging / "input_preview.csv", index=False
             )
             ReviewStore(staging / "review.sqlite")
-            return {"bucket_counts": scores.loc[scores["scored"], "route_bucket"].value_counts().to_dict()}
+            train_rows = scores["split"] == "train"
+            return {"bucket_counts": scores.loc[train_rows, "route_bucket"].value_counts().to_dict()}
 
         written = _stage(progress, timings, "write", _write, "Writing run directory")
         timings["total"] = round(time.perf_counter() - t_total, 4)
 
-        judge_meta = dict(artifact.meta.get("llm_judge", {}))
+        judge_meta = dict(sc.meta.get("llm_judge", {}))
         judge_meta.pop("reference_pool", None)
+        if llm_disabled_reason:
+            judge_meta["disabled_reason"] = llm_disabled_reason
         run = {
             "run_format_version": RUN_FORMAT_VERSION,
             "run_id": run_id,
@@ -798,22 +1149,30 @@ def run_audit_artifact(
             "validation": validation,
             "mode": settings.mode,
             "settings": asdict(settings),
+            "profile": settings.profile,
             "backbones": {"A": settings.backbone_a, "B": settings.backbone_b},
             "llm_provider": settings.llm_provider,
+            "llm_provider_effective": llm_provider,
             "n_rows": int(len(artifact.sample_ids)),
             "n_train": int(artifact.n_train),
             "n_test": int(artifact.n_test),
+            "n_scored": int(n_scored),
             "class_names": list(artifact.class_names),
+            "scored_class_names": list(sc.class_names),
+            "rare_classes": view.rare_classes,
+            "oof_folds": int(n_folds),
             "has_ground_truth": settings.mode == "benchmark" and artifact.true_labels is not None,
             "dataset_fingerprint": dataset_fingerprint(artifact.sha1_hashes.tolist(), list(artifact.class_names)),
-            "estimated_noise_rate": float(artifact.estimated_noise_rate),
-            "router_thresholds": artifact.meta.get("router_thresholds", {}),
+            "estimated_noise_rate": float(sc.estimated_noise_rate),
+            "router_thresholds": sc.meta.get("router_thresholds", {}),
             "bucket_counts": written["bucket_counts"],
             "llm_judge": judge_meta,
             "coords_method": coords_method,
             "cache_stats": cache_stats,
+            "embedding_chunks": chunk_stats,
             "versions": _versions(),
             "timings_s": timings,
+            "performance_rows_per_s": _rows_per_second(timings, int(len(artifact.sample_ids)), int(n_scored)),
             "warnings": warnings,
         }
         _atomic_write_text(staging / "run.json", json.dumps(run, indent=2, default=_json_default))
@@ -1082,7 +1441,12 @@ __all__ = [
     "FileInspection",
     "RunData",
     "STAGES",
+    "AuditPlan",
     "build_report",
+    "build_scoring_view",
+    "oof_fold_count",
+    "plan_audit",
+    "settings_for_profile",
     "compute_run_id",
     "content_cache_path",
     "export_run",

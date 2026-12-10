@@ -34,6 +34,7 @@ EXPECTED = {
     "numeric_labels.csv": ("csv", "content", "target", None, None),
     "splits_val_dev.csv": ("csv", "text", "label", "split", None),
     "ag_news_style.csv": ("csv", "col_2", "col_0", None, None),
+    "rare_class.csv": ("csv", "text", "label", None, None),
 }
 LABELLED = [name for name, exp in EXPECTED.items() if exp[2] is not None]
 
@@ -62,7 +63,7 @@ def test_labelled_fixtures_validate_for_audit(name):
         ins.dataframe, s.text_col, s.label_col, split_col=s.split_col, id_col=s.id_col, encoding=ins.encoding, count_tokens=False
     )
     assert report.can_audit_labels, report.blocking_reason
-    assert report.n_classes == 3
+    assert report.n_classes == (5 if name == "rare_class.csv" else 3)
     assert report.rows_kept == len(frame) <= report.rows_read
     assert set(frame[universal.SPLIT_COL]) <= {"train", "test"}
     assert sum(report.class_counts.values()) == report.split_counts["train"]

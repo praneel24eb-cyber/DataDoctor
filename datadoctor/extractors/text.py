@@ -24,6 +24,18 @@ TEXT_BACKBONES = {
         "dim": 384,
         "max_features": 20000,
     },
+    # Optional multilingual profile (DD11): A and B for non-English text.
+    "multilingual_minilm_l12": {
+        "model_name": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+        "dim": 384,
+    },
+    "multilingual_e5_small": {
+        "model_name": "intfloat/multilingual-e5-small",
+        "dim": 384,
+        # E5 models are trained with an input prefix; "query: " is the
+        # recommended one for symmetric tasks such as classification.
+        "input_prefix": "query: ",
+    },
 }
 
 
@@ -128,6 +140,10 @@ def extract_text_embeddings(
     configure_cpu_threads(device)
     if str(device).startswith("cpu"):
         batch_size = min(batch_size, 32)
+
+    prefix = TEXT_BACKBONES[backbone_id].get("input_prefix", "")
+    if prefix:
+        texts = [prefix + str(t) for t in texts]
 
     tokenizer = AutoTokenizer.from_pretrained(model_name, revision=model_revision)
     model = AutoModel.from_pretrained(model_name, revision=model_revision).to(device)

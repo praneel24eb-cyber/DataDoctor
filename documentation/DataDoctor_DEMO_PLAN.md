@@ -83,9 +83,9 @@
 ## 3. Work packages
 
 ### P1 — Service layer and run directory
-- [ ] Create `datadoctor/service.py` with pure functions the UI, CLI and demo builder all use:
+- [x] Create `datadoctor/service.py` with pure functions the UI, CLI and demo builder all use:
   `inspect_file()`, `load_dataset()`, `run_audit(..., progress_cb)`, `run_hygiene_only()`, `load_run()`, `record_decision()`, `export_run()`, `build_report()`.
-- [ ] Run directory layout:
+- [x] Run directory layout:
   ```
   runs/<run_id>/
     run.json            # input file name + sha256, column mapping, mode, backbones, router settings, LLM provider, versions, timings, warnings
@@ -97,38 +97,38 @@
     review.sqlite       # decisions for this run
     exports/            # corrected dataset, changes_only, audit_log.json, report.html, report.md
   ```
-- [ ] `run_id` = short hash of (file sha256 + column mapping + settings), so rerunning an identical audit reuses the existing run directory.
-- [ ] Embeddings use the shared cache from the research work (`--cache-dir`, default `.cache/embeddings`, env `DATADOCTOR_CACHE_DIR`), keyed by content hash (fixes G1).
-- [ ] `datadoctor audit` becomes a thin wrapper over `service.run_audit`. **Remove the hidden `subsample=500` default for user files**; it becomes an explicit `--max-rows` that defaults to no limit.
+- [x] `run_id` = short hash of (file sha256 + column mapping + settings), so rerunning an identical audit reuses the existing run directory.
+- [x] Embeddings use the shared cache from the research work (`--cache-dir`, default `.cache/embeddings`, env `DATADOCTOR_CACHE_DIR`), keyed by content hash (fixes G1).
+- [x] `datadoctor audit` becomes a thin wrapper over `service.run_audit`. **Remove the hidden `subsample=500` default for user files**; it becomes an explicit `--max-rows` that defaults to no limit.
 
 **Accept:** auditing the same file twice makes zero extractor calls the second time (call-counting test), and every listed file exists after an audit.
 
 ### P2 — Universal input (any CSV or text file)
-- [ ] `datadoctor/io/universal.py::inspect_file(path) -> FileInspection`: detects format by extension and content; detects encoding (try utf-8, utf-8-sig, then cp1252/latin-1, and record which one was used); sniffs the delimiter for CSV/TSV; parses all DD4 formats; returns a DataFrame, the detected format and warnings.
-- [ ] Column auto-suggest: the text column is the string column with the longest mean length; the label column is the low-cardinality column (2 to min(100, N/5) unique values); the split column is one whose values ⊆ {train, test, val, validation, dev}, mapping val/dev to test with a warning; the id column is unique-valued. The user can always override.
-- [ ] Validation report, shown before the run and stored in `run.json`:
+- [x] `datadoctor/io/universal.py::inspect_file(path) -> FileInspection`: detects format by extension and content; detects encoding (try utf-8, utf-8-sig, then cp1252/latin-1, and record which one was used); sniffs the delimiter for CSV/TSV; parses all DD4 formats; returns a DataFrame, the detected format and warnings.
+- [x] Column auto-suggest: the text column is the string column with the longest mean length; the label column is the low-cardinality column (2 to min(100, N/5) unique values); the split column is one whose values ⊆ {train, test, val, validation, dev}, mapping val/dev to test with a warning; the id column is unique-valued. The user can always override.
+- [x] Validation report, shown before the run and stored in `run.json`:
   - rows read; rows dropped for empty text or missing labels (with counts and examples);
   - number of classes and per-class counts;
   - classes below the minimum (P3);
   - duplicate ids;
   - texts longer than 256 tokens (they will be truncated; give the count);
   - encoding used.
-- [ ] No label column → offer hygiene-only mode (DD5).
-- [ ] Hard limits with clear messages: fewer than 20 labelled rows, or fewer than 2 classes after cleaning, means "not enough data to audit labels"; hygiene-only is still offered.
-- [ ] `load_from_csv` is kept for backward compatibility and delegates to the new loader.
-- [ ] Fixtures in `tests/fixtures/inputs/`: clean CSV, semicolon CSV, cp1252 CSV with accents, TSV, JSONL, xlsx, fastText txt, `label\ttext` txt, `text\tlabel` txt, folder-per-class zip, unlabelled CSV, a file with empty rows and NaN labels, numeric labels, a file with val/dev splits.
+- [x] No label column → offer hygiene-only mode (DD5).
+- [x] Hard limits with clear messages: fewer than 20 labelled rows, or fewer than 2 classes after cleaning, means "not enough data to audit labels"; hygiene-only is still offered.
+- [x] `load_from_csv` is kept for backward compatibility and delegates to the new loader.
+- [x] Fixtures in `tests/fixtures/inputs/`: clean CSV, semicolon CSV, cp1252 CSV with accents, TSV, JSONL, xlsx, fastText txt, `label\ttext` txt, `text\tlabel` txt, folder-per-class zip, unlabelled CSV, a file with empty rows and NaN labels, numeric labels, a file with val/dev splits.
 
 **Accept:** every fixture loads with the right text and label columns auto-suggested; messy fixtures report their problems without crashing.
 
 ### P3 — Robust audit on arbitrary data
-- [ ] **Rare classes (G3):** `n_folds = min(5, smallest class count)` with a floor of 2. Classes with fewer than 2 samples are excluded from scoring; their rows get bucket `too_rare_to_score`, are shown in the UI, and are listed in the report. Record the fold count in `run.json`.
-- [ ] Tiny datasets (fewer than 200 labelled rows): run anyway, with a visible warning that the scores are noisy.
-- [ ] **Many classes:** above 50 classes, disable the LLM judge with an explanation (the prompt's class list becomes unwieldy). Above 20 classes, limit the medoid block to the 20 classes nearest to the sample.
-- [ ] Long texts are truncated at 256 tokens (count recorded, P2).
-- [ ] Multilingual profile (DD11).
-- [ ] `progress_cb(stage, fraction, message)` called for each real stage: parse, hygiene, embedding A, embedding B, OOF A, OOF B, V1/V2/V3, fusion, routing, LLM, neighbours/coords, report.
-- [ ] Size guard (DD8). The audit runs as a background job (P6a) so the UI stays responsive.
-- [ ] **Per-sample artifacts (G4):** save the top-5 neighbours from backbone A (reuse the k-NN index already built for V2; never recompute). Compute coordinates with UMAP on backbone A train embeddings (`umap-learn` in the `ui` extra, which also holds `fastapi` and `uvicorn`; fall back to PCA when it's unavailable or N < 15), with a fixed random state.
+- [x] **Rare classes (G3):** `n_folds = min(5, smallest class count)` with a floor of 2. Classes with fewer than 2 samples are excluded from scoring; their rows get bucket `too_rare_to_score`, are shown in the UI, and are listed in the report. Record the fold count in `run.json`.
+- [x] Tiny datasets (fewer than 200 labelled rows): run anyway, with a visible warning that the scores are noisy.
+- [x] **Many classes:** above 50 classes, disable the LLM judge with an explanation (the prompt's class list becomes unwieldy). Above 20 classes, limit the medoid block to the 20 classes nearest to the sample.
+- [x] Long texts are truncated at 256 tokens (count recorded, P2).
+- [x] Multilingual profile (DD11).
+- [x] `progress_cb(stage, fraction, message)` called for each real stage: parse, hygiene, embedding A, embedding B, OOF A, OOF B, V1/V2/V3, fusion, routing, LLM, neighbours/coords, report.
+- [x] Size guard (DD8). The audit runs as a background job (P6a) so the UI stays responsive. *(Plan/estimate, quick audit and resumable extraction done in P3; the background job lands with P6a.)*
+- [x] **Per-sample artifacts (G4):** save the top-5 neighbours from backbone A (reuse the k-NN index already built for V2; never recompute). Compute coordinates with UMAP on backbone A train embeddings (`umap-learn` in the `ui` extra, which also holds `fastapi` and `uvicorn`; fall back to PCA when it's unavailable or N < 15), with a fixed random state.
 
 **Accept:** audits complete on every P2 fixture that has labels; the rare-class fixture completes with a `too_rare_to_score` row; a 1,000-row CSV runs end-to-end offline (mock LLM) in a test marked `slow`.
 

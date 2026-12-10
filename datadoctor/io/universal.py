@@ -139,6 +139,7 @@ class ValidationReport:
     split_counts: Dict[str, int] = field(default_factory=dict)
     header_row: Optional[bool] = None
     text_columns: List[str] = field(default_factory=list)
+    language: Dict[str, Any] = field(default_factory=dict)
     has_labels: bool = True
     can_audit_labels: bool = False
     blocking_reason: Optional[str] = None
@@ -761,6 +762,50 @@ def count_long_texts(texts: Sequence[str], max_tokens: int = MAX_TOKENS, backbon
         return int(sum(length > max_tokens for length in estimate)), "estimate"
 
 
+_ENGLISH_STOPWORDS = frozenset(
+    """the of and to a in is was for on that with as by at from it be are this an has have had were or not but
+    its his her their they he she we you i will would said after over new more about than who which into up out
+    after also two one first last year years"""
+    .split()
+)
+_LETTERS = re.compile(r"[^\W\d_]+")
+LANGUAGE_SAMPLE = 500
+
+
+def language_check(texts: Sequence[str], sample: int = LANGUAGE_SAMPLE, seed: int = 0) -> Dict[str, Any]:
+    """Cheap check of whether most texts look English (DD11).
+
+    A text looks English when at least 80% of its letters are a-z and English
+    stopwords make up at least 8% of its words; texts with fewer than 4 words
+    are not counted. This only decides whether to *suggest* the multilingual
+    profile; it is not a language identifier.
+    """
+    texts = [str(t) for t in texts]
+    if len(texts) > sample:
+        idx = np.random.default_rng(seed).choice(len(texts), size=sample, replace=False)
+        texts = [texts[i] for i in sorted(idx)]
+    english = non_english = 0
+    for text in texts:
+        words = _LETTERS.findall(text.lower())
+        if len(words) < 4:
+            continue
+        letters = "".join(words)
+        ascii_frac = sum("a" <= ch <= "z" for ch in letters) / max(1, len(letters))
+        stop_frac = sum(w in _ENGLISH_STOPWORDS for w in words) / len(words)
+        if ascii_frac >= 0.8 and stop_frac >= 0.08:
+            english += 1
+        else:
+            non_english += 1
+    checked = english + non_english
+    fraction = non_english / checked if checked else 0.0
+    return {
+        "method": "stopword heuristic",
+        "texts_checked": checked,
+        "non_english_fraction": round(fraction, 4),
+        "suggest_multilingual": bool(checked >= 10 and fraction > 0.5),
+    }
+
+
 def _example(df: pd.DataFrame, idx: Any, text_col: Optional[str]) -> Dict[str, Any]:
     text = df.at[idx, text_col] if text_col and text_col in df.columns else None
     preview = "" if text is None or (isinstance(text, float) and np.isnan(text)) else str(text)[:80]
@@ -870,6 +915,13 @@ def prepare_labelled_frame(
             warnings.append(f"{report.duplicate_ids} id value(s) appear more than once; ids are kept for traceability only.")
 
     report.rows_kept = int(len(work))
+    if len(work):
+        report.language = language_check(work[text_col].tolist())
+        if report.language["suggest_multilingual"] and not backbone_id.startswith("multilingual"):
+            warnings.append(
+                f"About {report.language['non_english_fraction']:.0%} of the checked texts do not look English. "
+                "The default backbones are English; consider the multilingual profile (--multilingual)."
+            )
     if count_tokens and len(work):
         report.long_texts, report.token_count_method = count_long_texts(work[text_col].tolist(), MAX_TOKENS, backbone_id)
         if report.long_texts:
@@ -902,6 +954,11 @@ def prepare_labelled_frame(
                 f"Not enough data to audit labels: only {report.n_classes} class after cleaning "
                 f"(at least {MIN_CLASSES} are needed). A hygiene scan is still possible."
             )
+        elif report.n_classes - len(report.rare_classes) < MIN_CLASSES:
+            report.blocking_reason = (
+                f"Not enough data to audit labels: fewer than {MIN_CLASSES} classes have at least "
+                f"{MIN_CLASS_SIZE} training rows. A hygiene scan is still possible."
+            )
     report.can_audit_labels = report.blocking_reason is None
     return work.reset_index(drop=True), report
 
@@ -930,6 +987,7 @@ __all__ = [
     "detect_header",
     "inspect_file",
     "join_text_columns",
+    "language_check",
     "prepare_labelled_frame",
     "sniff_delimiter",
     "suggest_columns",
