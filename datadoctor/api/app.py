@@ -16,6 +16,7 @@ from typing import Dict, Optional
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from datadoctor import __version__, service
@@ -26,8 +27,9 @@ log = logging.getLogger("datadoctor.api")
 
 ROOT = Path(__file__).resolve().parents[2]
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-DEFAULT_DEMO_DIR = ROOT / "demo" / "runs"
+DEFAULT_DEMO_DIR = ROOT / "demo"
 DEFAULT_REPORTS_DIR = ROOT / "reports" / "full"
+HTTP_ERROR_CODES = {400: "bad_request", 403: "forbidden", 404: "not_found", 405: "method_not_allowed", 409: "conflict", 413: "too_large", 422: "invalid_request"}
 
 
 def dataset_of(path: str) -> Optional[str]:
@@ -116,9 +118,10 @@ def create_app(
 
     app.add_middleware(RealUseMiddleware)
 
+    # Every error body is {"detail": <friendly message>, "code": <stable machine-readable code>}; tracebacks stay in the log.
     @app.exception_handler(service.AuditError)
     async def _audit_error(request: Request, exc: service.AuditError):
-        return JSONResponse({"detail": str(exc)}, status_code=422)
+        return JSONResponse({"detail": str(exc), "code": "audit_error"}, status_code=422)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError):
@@ -126,13 +129,19 @@ def create_app(
         for e in exc.errors():
             where = ".".join(str(p) for p in e.get("loc", ()) if p not in ("body", "query", "path"))
             problems.append(f"{where}: {e.get('msg')}" if where else str(e.get("msg")))
-        return JSONResponse({"detail": "; ".join(problems) or "Invalid request."}, status_code=422)
+        return JSONResponse({"detail": "; ".join(problems) or "Invalid request.", "code": "invalid_request"}, status_code=422)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(request: Request, exc: StarletteHTTPException):
+        code = HTTP_ERROR_CODES.get(exc.status_code, "client_error" if exc.status_code < 500 else "server_error")
+        return JSONResponse({"detail": exc.detail if isinstance(exc.detail, str) else str(exc.detail), "code": code},
+                            status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
     @app.exception_handler(Exception)
     async def _unexpected(request: Request, exc: Exception):
         log.exception("Unhandled error on %s", request.url.path)
-        return JSONResponse({"detail": "Something went wrong on the DataDoctor server. The details are in the server log."},
-                            status_code=500)
+        return JSONResponse({"detail": "Something went wrong on the DataDoctor server. The details are in the server log.",
+                             "code": "server_error"}, status_code=500)
 
     from datadoctor.api.routers import analysis, benchmark, budget, export, hygiene, intake, overview, review, system
 

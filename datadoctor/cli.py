@@ -367,7 +367,7 @@ def serve(
     port: int = typer.Option(8000, help="Port to listen on."),
     host: str = typer.Option("127.0.0.1", help="Interface to bind (default: this machine only)."),
     runs_dir: Optional[str] = typer.Option(None, help="Where run directories go (default: runs/ or DATADOCTOR_RUNS_DIR)."),
-    demo_dir: Optional[str] = typer.Option(None, help="Folder of prebuilt demo runs (default: demo/runs)."),
+    demo_dir: Optional[str] = typer.Option(None, help="Folder of prebuilt demo runs (default: demo/)."),
     reports_dir: Optional[str] = typer.Option(None, help="Benchmark output shown under Research Results (default: reports/full)."),
     cache_dir: Optional[str] = typer.Option(None, help="Shared embedding cache (default: DATADOCTOR_CACHE_DIR or .cache/embeddings)."),
     no_browser: bool = typer.Option(False, "--no-browser", help="Do not open a browser window."),
@@ -408,6 +408,62 @@ def serve(
 
         threading.Timer(1.0, lambda: webbrowser.open(url + (f"d/{default_ds}" if default_ds else ""))).start()
     uvicorn.run(application, host=host, port=port, log_level="warning")
+
+
+DEMO_AG_NAME = "ag_news_asym20_seed42"
+DEMO_DEV_NAME = "dev_synthetic"
+
+
+def _load_demo_builder():
+    """The repo's scripts/build_demo.py as a module (the development demo is built from the synthetic smoke provider)."""
+    import importlib.util
+    from pathlib import Path
+
+    builder = Path(__file__).resolve().parents[1] / "scripts" / "build_demo.py"
+    if not builder.exists():
+        return None
+    spec = importlib.util.spec_from_file_location("datadoctor_build_demo", builder)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _ensure_demo(demo_root) -> str:
+    """The demo run to open: the AG News demo if it has been built, else the development demo (built here, offline)."""
+    from pathlib import Path
+
+    from datadoctor import service
+
+    demo_root = Path(demo_root)
+    for name in (DEMO_AG_NAME, DEMO_DEV_NAME):
+        if service.run_is_complete(demo_root / name):
+            return name
+    module = _load_demo_builder()
+    if module is None:
+        console.print(f"[bold red]No demo found in {demo_root} and the demo builder is not available in this install.[/bold red]")
+        raise typer.Exit(code=1)
+    console.print(f"No demo found in {demo_root}: building the development demo from synthetic data (offline, once; about a minute).")
+    module.build_dev_demo(demo_root)
+    return DEMO_DEV_NAME
+
+
+@app.command()
+def demo(
+    port: int = typer.Option(8000, help="Port to listen on."),
+    host: str = typer.Option("127.0.0.1", help="Interface to bind (default: this machine only)."),
+    demo_dir: Optional[str] = typer.Option(None, help="Folder of prebuilt demo runs (default: demo/)."),
+    no_browser: bool = typer.Option(False, "--no-browser", help="Do not open a browser window."),
+):
+    """Open the demo: the AG News demo when built, otherwise the development demo (synthetic data, clearly labelled). Works offline."""
+    from pathlib import Path
+
+    from datadoctor.api.app import DEFAULT_DEMO_DIR
+
+    root = Path(demo_dir) if demo_dir else DEFAULT_DEMO_DIR
+    name = _ensure_demo(root)
+    kind = "AG News demo" if name == DEMO_AG_NAME else "development demo (synthetic data)"
+    console.print(f"Opening the {kind} from {root}.")
+    serve(run=None, port=port, host=host, runs_dir=None, demo_dir=str(root), reports_dir=None, cache_dir=None, no_browser=no_browser)
 
 
 if __name__ == "__main__":
