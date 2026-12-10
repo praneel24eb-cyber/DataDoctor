@@ -208,7 +208,15 @@ def run_cell(
     cell_meta_cols = _cell_meta_columns(cell, data_seed, artifact.n_train, noise_meta)
 
     t0 = time.perf_counter()
-    method_df, default_scores = evaluate_methods_and_ablations(artifact, config, cell_meta_cols, cell_seed)
+    scoring_config = config
+    cifar_sweep_seeds = {int(seed) for seed in config.get("cifar_sweep_seeds", (42, 43, 44))}
+    run_cifar_sweeps = not str(cell["dataset"]).startswith("cifar") or cell_seed in cifar_sweep_seeds
+    if not run_cifar_sweeps:
+        scoring_config = dict(config)
+        scoring_config["detectors"] = dict(config["detectors"])
+        scoring_config["detectors"]["knn_k_ablations"] = [int(config["detectors"]["knn_k_default"])]
+        scoring_config["detectors"]["rrf_k_ablations"] = [int(config["detectors"]["rrf_k_default"])]
+    method_df, default_scores = evaluate_methods_and_ablations(artifact, scoring_config, cell_meta_cols, cell_seed)
     # Populate canonical default-k / default-kappa view scores and fused fields on artifact
     artifact.view_scores["v1"] = default_scores["v1"]
     artifact.view_scores["v2"] = default_scores["v2"]
@@ -263,34 +271,45 @@ def run_cell(
     ]
     bc_rows: List[Dict[str, Any]] = []
     rrf_bounds_5pct: Dict[str, float] = {}
-    for ordering_name in ("rrf_v1_v2_v3", "cleanlab_cl", "random"):
-        ranking_scores = default_scores[ordering_name]
-        curves = evaluate_review_budget_curve(
-            artifact,
-            budgets=budgets,
-            modes=modes,
-            backbone_key="A",
-            ranking=ranking_scores,
-        )
-        bounds = artifact.meta.get("review_recovery_bounds", {})
-        if ordering_name == "rrf_v1_v2_v3" and 0.05 in bounds:
-            rrf_bounds_5pct = dict(bounds[0.05])
-        for mode_name, vals in curves.items():
-            for b_val, acc in vals.items():
-                bnd = bounds.get(float(b_val), {}) if float(b_val) > 0 else {}
-                bc_rows.append(
-                    {
-                        **cell_meta_cols,
-                        "ordering": ordering_name,
-                        "mode": mode_name,
-                        "budget": float(b_val),
-                        "clean_test_accuracy": float(acc),
-                        "R_b": bnd.get("R(b)"),
-                        "random_bound": bnd.get("random_bound"),
-                        "oracle_bound": bnd.get("oracle_bound"),
-                    }
-                )
-    budget_df = pd.DataFrame(bc_rows)
+    if run_cifar_sweeps:
+        for ordering_name in ("rrf_v1_v2_v3", "cleanlab_cl", "random"):
+            ranking_scores = default_scores[ordering_name]
+            curves = evaluate_review_budget_curve(
+                artifact,
+                budgets=budgets,
+                modes=modes,
+                backbone_key="A",
+                ranking=ranking_scores,
+            )
+            bounds = artifact.meta.get("review_recovery_bounds", {})
+            if ordering_name == "rrf_v1_v2_v3" and 0.05 in bounds:
+                rrf_bounds_5pct = dict(bounds[0.05])
+            for mode_name, vals in curves.items():
+                for b_val, acc in vals.items():
+                    bnd = bounds.get(float(b_val), {}) if float(b_val) > 0 else {}
+                    bc_rows.append(
+                        {
+                            **cell_meta_cols,
+                            "ordering": ordering_name,
+                            "mode": mode_name,
+                            "budget": float(b_val),
+                            "clean_test_accuracy": float(acc),
+                            "R_b": bnd.get("R(b)"),
+                            "random_bound": bnd.get("random_bound"),
+                            "oracle_bound": bnd.get("oracle_bound"),
+                        }
+                    )
+    budget_columns = [
+        *cell_meta_cols.keys(),
+        "ordering",
+        "mode",
+        "budget",
+        "clean_test_accuracy",
+        "R_b",
+        "random_bound",
+        "oracle_bound",
+    ]
+    budget_df = pd.DataFrame(bc_rows, columns=budget_columns)
     timings["budget_curves_s"] = time.perf_counter() - t0
 
     # Build backward-compatible default summary row for grid_results.csv

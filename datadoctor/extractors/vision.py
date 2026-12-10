@@ -1,6 +1,7 @@
 from pathlib import Path
 import hashlib
 import logging
+import time
 from typing import Optional, Union
 import numpy as np
 import torch
@@ -9,7 +10,11 @@ from torchvision import transforms
 from torchvision.models import resnet50, ResNet50_Weights
 from transformers import AutoImageProcessor, AutoModel
 
-from datadoctor.extractors.cache import load_cached_embeddings, record_cache_access, save_cached_embeddings
+from datadoctor.extractors.cache import (
+    load_cached_embeddings,
+    record_cache_access,
+    save_cached_embeddings,
+)
 
 VISION_BACKBONES = {
     "dinov2_vits14": {
@@ -24,6 +29,13 @@ VISION_BACKBONES = {
         "dim": 2048,
     },
 }
+
+
+def _record_extraction_seconds(cache_stats: Optional[dict], backbone_id: str, seconds: float) -> None:
+    if cache_stats is None:
+        return
+    counts = cache_stats.setdefault(backbone_id, {"hits": 0, "misses": 0})
+    counts["extraction_seconds"] = float(counts.get("extraction_seconds", 0.0)) + float(seconds)
 
 
 def extract_vision_embeddings(
@@ -59,6 +71,7 @@ def extract_vision_embeddings(
             logging.getLogger(__name__).warning("Ignoring invalid embedding cache %s: %s", cache_path, exc)
     if cache_path is not None:
         record_cache_access(cache_stats, backbone_id, "miss")
+    extraction_started = time.perf_counter()
 
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -89,6 +102,7 @@ def extract_vision_embeddings(
         emb = np.concatenate(all_embs, axis=0)
         if cache_path is not None:
             save_cached_embeddings(cache_path, emb, metadata=cache_metadata)
+        _record_extraction_seconds(cache_stats, backbone_id, time.perf_counter() - extraction_started)
         return emb
 
     if backbone_id not in VISION_BACKBONES:
@@ -108,7 +122,18 @@ def extract_vision_embeddings(
             inputs = processor(images=batch, return_tensors="pt").to(device)
             if hasattr(model, "get_image_features"):
                 # CLIP vision model
-                feats = model.get_image_features(**inputs)
+                image_features = model.get_image_features(**inputs)
+                # Transformers >= 5 returns a BaseModelOutputWithPooling instead
+                # of a tensor. Its pooled output is the unprojected CLS feature.
+                feats = getattr(image_features, "pooler_output", image_features)
+                projection_dim = int(model.config.projection_dim)
+                if feats.shape[-1] != projection_dim:
+                    feats = model.visual_projection(feats)
+                    if feats.shape[-1] != projection_dim:
+                        raise ValueError(
+                            "CLIP visual projection produced dimension "
+                            f"{feats.shape[-1]}, expected {projection_dim}"
+                        )
             else:
                 out = model(**inputs)
                 # DINOv2 uses pooler_output or CLS token [0]
@@ -121,5 +146,6 @@ def extract_vision_embeddings(
     emb = np.concatenate(all_embs, axis=0)
     if cache_path is not None:
         save_cached_embeddings(cache_path, emb, metadata=cache_metadata)
+    _record_extraction_seconds(cache_stats, backbone_id, time.perf_counter() - extraction_started)
     return emb
 

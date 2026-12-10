@@ -12,7 +12,7 @@ CIFAR10_CLASSES = [
 ]
 
 CIFAR10N_URL = (
-    "https://github.com/UCSC-REAL/cifar-10-100n-dataset/raw/main/data/CIFAR-10_human.pt"
+    "https://github.com/UCSC-REAL/cifar-10-100n/raw/main/data/CIFAR-10_human.pt"
 )
 
 
@@ -126,7 +126,7 @@ def load_cifar10(
             cifar10n_path = root / "CIFAR-10_human.pt"
         if not Path(cifar10n_path).exists():
             download_cifar10n(cifar10n_path)
-        pt_dict = torch.load(cifar10n_path, map_location="cpu")
+        pt_dict = torch.load(cifar10n_path, map_location="cpu", weights_only=False)
         verify_cifar10n_rates(pt_dict)
         given_train_labels = np.asarray(pt_dict[label_type], dtype=np.int64)
 

@@ -1,6 +1,7 @@
 from pathlib import Path
 import hashlib
 import logging
+import time
 from typing import List, Optional, Union
 import numpy as np
 import torch
@@ -9,7 +10,12 @@ from transformers import AutoTokenizer, AutoModel
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.decomposition import TruncatedSVD
 
-from datadoctor.extractors.cache import load_cached_embeddings, record_cache_access, save_cached_embeddings
+from datadoctor.extractors.cache import (
+    load_cached_embeddings,
+    record_cache_access,
+    record_cache_duration,
+    save_cached_embeddings,
+)
 
 TEXT_BACKBONES = {
     "minilm_l6": {
@@ -102,6 +108,7 @@ def extract_text_embeddings(
                 logging.getLogger(__name__).warning("Ignoring invalid embedding cache %s: %s", resolved_cache, exc)
         record_cache_access(cache_stats, backbone_id, "miss")
 
+    extraction_started = time.perf_counter()
     if backbone_id == "tfidf_svd384":
         vectorizer = TfidfVectorizer(max_features=20000, stop_words="english")
         if fit_mask is not None:
@@ -128,6 +135,7 @@ def extract_text_embeddings(
         emb = emb / np.maximum(norms, 1e-12)
         if resolved_cache is not None:
             save_cached_embeddings(resolved_cache, emb, metadata=cache_metadata)
+        record_cache_duration(cache_stats, backbone_id, "extraction_seconds", time.perf_counter() - extraction_started)
         return emb
 
     if backbone_id not in TEXT_BACKBONES:
@@ -172,5 +180,6 @@ def extract_text_embeddings(
     emb = np.concatenate(all_embs, axis=0)
     if resolved_cache is not None:
         save_cached_embeddings(resolved_cache, emb, metadata=cache_metadata)
+    record_cache_duration(cache_stats, backbone_id, "extraction_seconds", time.perf_counter() - extraction_started)
     return emb
 

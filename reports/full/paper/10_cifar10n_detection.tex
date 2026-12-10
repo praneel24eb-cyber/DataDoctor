@@ -1,0 +1,59 @@
+% Requires \usepackage{booktabs}
+\begin{table}[t]
+\centering
+\scriptsize
+\begin{tabular}{llrccccc}
+\toprule
+Label set & Method & Seeds & AUROC & AUPRC & Precision@5\% & Recall@5\% & F1@eta_hat \\
+\midrule
+Aggre label & DataDoctor RRF (V1+V2+V3) & 10 & $0.9928 \pm 0.0000$ & $0.9536 \pm 0.0002$ & $0.9912 \pm 0.0003$ & $0.5501 \pm 0.0002$ & $0.7275 \pm 0.0018$ \\
+Aggre label & Mean percentile & 10 & $0.9930 \pm 0.0000$ & $0.9564 \pm 0.0002$ & $0.9934 \pm 0.0003$ & $0.5513 \pm 0.0002$ & $0.7291 \pm 0.0015$ \\
+Aggre label & V1 & 10 & $0.9888 \pm 0.0001$ & $0.9306 \pm 0.0005$ & $0.9848 \pm 0.0005$ & $0.5465 \pm 0.0003$ & $0.7217 \pm 0.0015$ \\
+Aggre label & V2 & 10 & $0.9906 \pm 0.0000$ & $0.9301 \pm 0.0000$ & $0.9700 \pm 0.0000$ & $0.5383 \pm 0.0000$ & $0.7094 \pm 0.0017$ \\
+Aggre label & V2 (backbone B) & 10 & $0.9763 \pm 0.0000$ & $0.8205 \pm 0.0000$ & $0.8960 \pm 0.0000$ & $0.4972 \pm 0.0000$ & $0.6551 \pm 0.0015$ \\
+Aggre label & V3 & 10 & $0.9783 \pm 0.0001$ & $0.8731 \pm 0.0008$ & $0.9448 \pm 0.0018$ & $0.5243 \pm 0.0010$ & $0.6892 \pm 0.0015$ \\
+Aggre label & RRF V1+V2 & 10 & $0.9922 \pm 0.0000$ & $0.9489 \pm 0.0002$ & $0.9829 \pm 0.0003$ & $0.5455 \pm 0.0002$ & $0.7190 \pm 0.0014$ \\
+Aggre label & RRF V1+V3 & 10 & $0.9900 \pm 0.0001$ & $0.9369 \pm 0.0004$ & $0.9865 \pm 0.0004$ & $0.5475 \pm 0.0002$ & $0.7235 \pm 0.0017$ \\
+Aggre label & RRF V2+V3 & 10 & $0.9917 \pm 0.0000$ & $0.9458 \pm 0.0003$ & $0.9867 \pm 0.0004$ & $0.5476 \pm 0.0002$ & $0.7230 \pm 0.0015$ \\
+Aggre label & RRF V1+V2(B)+V3 & 10 & $0.9888 \pm 0.0000$ & $0.9244 \pm 0.0003$ & $0.9789 \pm 0.0005$ & $0.5432 \pm 0.0003$ & $0.7147 \pm 0.0012$ \\
+Aggre label & Cleanlab & 10 & $0.9894 \pm 0.0001$ & $0.9304 \pm 0.0007$ & $0.9775 \pm 0.0009$ & $0.5425 \pm 0.0005$ & $0.7157 \pm 0.0013$ \\
+Aggre label & Deep k-NN & 10 & $0.9905 \pm 0.0000$ & $0.9220 \pm 0.0000$ & $0.9688 \pm 0.0000$ & $0.5376 \pm 0.0000$ & $0.7104 \pm 0.0016$ \\
+Aggre label & SimiFeat-R & 10 & $0.9912 \pm 0.0000$ & $0.9345 \pm 0.0000$ & $0.9692 \pm 0.0000$ & $0.5378 \pm 0.0000$ & $0.7122 \pm 0.0017$ \\
+Aggre label & Loss self-confidence & 10 & $0.9888 \pm 0.0001$ & $0.9306 \pm 0.0005$ & $0.9848 \pm 0.0005$ & $0.5465 \pm 0.0003$ & $0.7217 \pm 0.0015$ \\
+Aggre label & Random & 10 & $0.4985 \pm 0.0029$ & $0.0900 \pm 0.0007$ & $0.0888 \pm 0.0036$ & $0.0493 \pm 0.0020$ & $0.0655 \pm 0.0025$ \\
+Random label 1 & DataDoctor RRF (V1+V2+V3) & 10 & $0.9952 \pm 0.0000$ & $0.9813 \pm 0.0001$ & $1.0000 \pm 0.0000$ & $0.2901 \pm 0.0000$ & $0.8740 \pm 0.0006$ \\
+Random label 1 & Mean percentile & 10 & $0.9955 \pm 0.0000$ & $0.9829 \pm 0.0001$ & $1.0000 \pm 0.0000$ & $0.2901 \pm 0.0000$ & $0.8776 \pm 0.0005$ \\
+Random label 1 & V1 & 10 & $0.9919 \pm 0.0001$ & $0.9701 \pm 0.0004$ & $1.0000 \pm 0.0000$ & $0.2901 \pm 0.0000$ & $0.8644 \pm 0.0004$ \\
+Random label 1 & V2 & 10 & $0.9926 \pm 0.0000$ & $0.9680 \pm 0.0000$ & $0.9872 \pm 0.0000$ & $0.2864 \pm 0.0000$ & $0.8611 \pm 0.0007$ \\
+Random label 1 & V2 (backbone B) & 10 & $0.9807 \pm 0.0000$ & $0.9096 \pm 0.0000$ & $0.9540 \pm 0.0000$ & $0.2768 \pm 0.0000$ & $0.8121 \pm 0.0004$ \\
+Random label 1 & V3 & 10 & $0.9853 \pm 0.0000$ & $0.9462 \pm 0.0001$ & $0.9996 \pm 0.0001$ & $0.2900 \pm 0.0000$ & $0.8377 \pm 0.0005$ \\
+Random label 1 & RRF V1+V2 & 10 & $0.9945 \pm 0.0000$ & $0.9784 \pm 0.0001$ & $1.0000 \pm 0.0000$ & $0.2901 \pm 0.0000$ & $0.8692 \pm 0.0006$ \\
+Random label 1 & RRF V1+V3 & 10 & $0.9934 \pm 0.0000$ & $0.9746 \pm 0.0001$ & $1.0000 \pm 0.0000$ & $0.2901 \pm 0.0000$ & $0.8688 \pm 0.0005$ \\
+Random label 1 & RRF V2+V3 & 10 & $0.9945 \pm 0.0000$ & $0.9782 \pm 0.0000$ & $0.9998 \pm 0.0001$ & $0.2901 \pm 0.0000$ & $0.8697 \pm 0.0007$ \\
+Random label 1 & RRF V1+V2(B)+V3 & 10 & $0.9918 \pm 0.0000$ & $0.9659 \pm 0.0001$ & $1.0000 \pm 0.0000$ & $0.2901 \pm 0.0000$ & $0.8517 \pm 0.0007$ \\
+Random label 1 & Cleanlab & 10 & $0.9933 \pm 0.0001$ & $0.9756 \pm 0.0003$ & $1.0000 \pm 0.0001$ & $0.2901 \pm 0.0000$ & $0.8702 \pm 0.0007$ \\
+Random label 1 & Deep k-NN & 10 & $0.9925 \pm 0.0000$ & $0.9629 \pm 0.0000$ & $0.9872 \pm 0.0000$ & $0.2864 \pm 0.0000$ & $0.8607 \pm 0.0007$ \\
+Random label 1 & SimiFeat-R & 10 & $0.9935 \pm 0.0000$ & $0.9717 \pm 0.0000$ & $0.9872 \pm 0.0000$ & $0.2864 \pm 0.0000$ & $0.8646 \pm 0.0007$ \\
+Random label 1 & Loss self-confidence & 10 & $0.9919 \pm 0.0001$ & $0.9701 \pm 0.0004$ & $1.0000 \pm 0.0000$ & $0.2901 \pm 0.0000$ & $0.8644 \pm 0.0004$ \\
+Random label 1 & Random & 10 & $0.5008 \pm 0.0020$ & $0.1727 \pm 0.0011$ & $0.1692 \pm 0.0090$ & $0.0491 \pm 0.0026$ & $0.1536 \pm 0.0033$ \\
+Worse label & DataDoctor RRF (V1+V2+V3) & 10 & $0.9908 \pm 0.0000$ & $0.9867 \pm 0.0000$ & $1.0000 \pm 0.0000$ & $0.1244 \pm 0.0000$ & $0.9156 \pm 0.0002$ \\
+Worse label & Mean percentile & 10 & $0.9918 \pm 0.0000$ & $0.9883 \pm 0.0000$ & $1.0000 \pm 0.0000$ & $0.1244 \pm 0.0000$ & $0.9193 \pm 0.0002$ \\
+Worse label & V1 & 10 & $0.9844 \pm 0.0001$ & $0.9784 \pm 0.0001$ & $1.0000 \pm 0.0000$ & $0.1244 \pm 0.0000$ & $0.9007 \pm 0.0004$ \\
+Worse label & V2 & 10 & $0.9834 \pm 0.0000$ & $0.9765 \pm 0.0000$ & $0.9960 \pm 0.0000$ & $0.1239 \pm 0.0000$ & $0.9053 \pm 0.0001$ \\
+Worse label & V2 (backbone B) & 10 & $0.9701 \pm 0.0000$ & $0.9528 \pm 0.0000$ & $0.9880 \pm 0.0000$ & $0.1229 \pm 0.0000$ & $0.8755 \pm 0.0001$ \\
+Worse label & V3 & 10 & $0.9796 \pm 0.0000$ & $0.9704 \pm 0.0000$ & $1.0000 \pm 0.0000$ & $0.1244 \pm 0.0000$ & $0.8825 \pm 0.0002$ \\
+Worse label & RRF V1+V2 & 10 & $0.9889 \pm 0.0000$ & $0.9844 \pm 0.0000$ & $1.0000 \pm 0.0000$ & $0.1244 \pm 0.0000$ & $0.9128 \pm 0.0002$ \\
+Worse label & RRF V1+V3 & 10 & $0.9878 \pm 0.0000$ & $0.9825 \pm 0.0000$ & $1.0000 \pm 0.0000$ & $0.1244 \pm 0.0000$ & $0.9049 \pm 0.0002$ \\
+Worse label & RRF V2+V3 & 10 & $0.9895 \pm 0.0000$ & $0.9850 \pm 0.0000$ & $1.0000 \pm 0.0000$ & $0.1244 \pm 0.0000$ & $0.9124 \pm 0.0003$ \\
+Worse label & RRF V1+V2(B)+V3 & 10 & $0.9864 \pm 0.0000$ & $0.9795 \pm 0.0000$ & $1.0000 \pm 0.0000$ & $0.1244 \pm 0.0000$ & $0.9019 \pm 0.0002$ \\
+Worse label & Cleanlab & 10 & $0.9891 \pm 0.0001$ & $0.9852 \pm 0.0001$ & $1.0000 \pm 0.0000$ & $0.1244 \pm 0.0000$ & $0.9186 \pm 0.0004$ \\
+Worse label & Deep k-NN & 10 & $0.9834 \pm 0.0000$ & $0.9716 \pm 0.0000$ & $0.9960 \pm 0.0000$ & $0.1239 \pm 0.0000$ & $0.9060 \pm 0.0001$ \\
+Worse label & SimiFeat-R & 10 & $0.9869 \pm 0.0000$ & $0.9814 \pm 0.0000$ & $0.9960 \pm 0.0000$ & $0.1239 \pm 0.0000$ & $0.9149 \pm 0.0001$ \\
+Worse label & Loss self-confidence & 10 & $0.9844 \pm 0.0001$ & $0.9784 \pm 0.0001$ & $1.0000 \pm 0.0000$ & $0.1244 \pm 0.0000$ & $0.9007 \pm 0.0004$ \\
+Worse label & Random & 10 & $0.5001 \pm 0.0015$ & $0.4018 \pm 0.0014$ & $0.3986 \pm 0.0075$ & $0.0496 \pm 0.0009$ & $0.3793 \pm 0.0019$ \\
+\bottomrule
+\end{tabular}
+\caption{CIFAR-10N detection metrics by label set.}
+\label{tab:cifar10n-detection}
+\begin{minipage}{0.98\linewidth}\footnotesize Default k=15, $\kappa$=60; 10 seeds per label set, 30 cells total. t-based 95\% CIs across seeds. CIFAR-10N labels and embeddings are fixed; seeds vary only the out-of-fold partition, so seed-level CIs and p-values reflect fold variability, not independent data replicates. Zero-variance counts among 15 methods (AUROC, AUPRC, Precision@5\%, Recall@5\%, F1@eta_hat): Aggre label 1, 4, 0, 3, 0; Random label 1 2, 1, 10, 1, 0; Worse label 2, 3, 10, 3, 0.\end{minipage}
+\end{table}

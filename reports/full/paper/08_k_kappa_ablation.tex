@@ -1,0 +1,24 @@
+% Requires \usepackage{booktabs}
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrr}
+\toprule
+Sweep & Value & AUROC $\pm$ 95\% CI half-width & AUPRC $\pm$ 95\% CI half-width \\
+\midrule
+k & 5 & $0.9416 \pm 0.0010$ & $0.7974 \pm 0.0033$ \\
+k & 10 & $0.9459 \pm 0.0010$ & $0.8028 \pm 0.0032$ \\
+k & 15 & $0.9477 \pm 0.0010$ & $0.8055 \pm 0.0030$ \\
+k & 25 & $0.9492 \pm 0.0009$ & $0.8084 \pm 0.0029$ \\
+k & 50 & $0.9505 \pm 0.0009$ & $0.8108 \pm 0.0029$ \\
+$\kappa$ & 1 & $0.9476 \pm 0.0010$ & $0.8046 \pm 0.0030$ \\
+$\kappa$ & 10 & $0.9476 \pm 0.0010$ & $0.8047 \pm 0.0030$ \\
+$\kappa$ & 60 & $0.9477 \pm 0.0010$ & $0.8055 \pm 0.0030$ \\
+$\kappa$ & 600 & $0.9484 \pm 0.0010$ & $0.8113 \pm 0.0029$ \\
+\bottomrule
+\end{tabular}
+\caption{k and reciprocal-rank-fusion \pm ablations.}
+\label{tab:agnews-k-kappa}
+\begin{minipage}{0.98\linewidth}\footnotesize Default triple RRF; 10 seeds / 90 cells per setting, average nine conditions within seed. k sweep fixes $\kappa$=60; $\kappa$ sweep fixes k=15. t-based 95\% CI across seeds.\end{minipage}
+\end{table}

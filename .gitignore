@@ -12,6 +12,9 @@ reports/
 
 data/
 
+# Workspace-local test scratch
+.tmp/
+
 # DataDoctor audit run directories (DD2)
 runs/
 

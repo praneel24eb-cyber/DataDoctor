@@ -89,6 +89,8 @@ def _git_commit() -> Optional[str]:
 
 
 def _package_versions() -> Dict[str, Any]:
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device_name = torch.cuda.get_device_name(0) if device == "cuda" else platform.processor() or "CPU"
     return {
         "python": platform.python_version(),
         "torch": torch.__version__,
@@ -96,7 +98,8 @@ def _package_versions() -> Dict[str, Any]:
         "scikit_learn": sklearn.__version__,
         "numpy": np.__version__,
         "pandas": pd.__version__,
-        "device": "cuda" if torch.cuda.is_available() else "cpu",
+        "device": device,
+        "device_name": device_name,
     }
 
 
