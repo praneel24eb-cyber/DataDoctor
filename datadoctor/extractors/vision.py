@@ -122,7 +122,18 @@ def extract_vision_embeddings(
             inputs = processor(images=batch, return_tensors="pt").to(device)
             if hasattr(model, "get_image_features"):
                 # CLIP vision model
-                feats = model.get_image_features(**inputs)
+                image_features = model.get_image_features(**inputs)
+                # Transformers >= 5 returns a BaseModelOutputWithPooling instead
+                # of a tensor. Its pooled output is the unprojected CLS feature.
+                feats = getattr(image_features, "pooler_output", image_features)
+                projection_dim = int(model.config.projection_dim)
+                if feats.shape[-1] != projection_dim:
+                    feats = model.visual_projection(feats)
+                    if feats.shape[-1] != projection_dim:
+                        raise ValueError(
+                            "CLIP visual projection produced dimension "
+                            f"{feats.shape[-1]}, expected {projection_dim}"
+                        )
             else:
                 out = model(**inputs)
                 # DINOv2 uses pooler_output or CLS token [0]
