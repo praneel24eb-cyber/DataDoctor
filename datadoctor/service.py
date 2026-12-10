@@ -85,6 +85,7 @@ STAGES = (
     "llm",
     "neighbours_coords",
     "write",
+    "report",
 )
 
 ProgressCallback = Callable[[str, float, str], None]
@@ -855,6 +856,18 @@ def _finalise_run_dir(staging: Path, final_dir: Path) -> None:
     os.replace(staging, final_dir)
 
 
+def _write_report_stage(run_dir: Path, run: Dict[str, Any], progress: ProgressCallback, timings: Dict[str, float],
+                        t_total: Optional[float] = None) -> None:
+    """Write exports/report.* for a run whose run.json is in place, then record the stage's time."""
+    _stage(progress, timings, "report", lambda: build_report(run_dir), "Writing the report")
+    if t_total is not None:
+        timings["total"] = round(time.perf_counter() - t_total, 4)
+    run["timings_s"] = timings
+    if "performance_rows_per_s" in run:
+        run["performance_rows_per_s"] = _rows_per_second(timings, int(run["n_rows"]), int(run.get("n_scored", run["n_rows"])))
+    _atomic_write_text(run_dir / "run.json", json.dumps(run, indent=2, default=_json_default))
+
+
 def run_is_complete(run_dir: Path) -> bool:
     path = Path(run_dir) / "run.json"
     if not path.exists():
@@ -1176,6 +1189,7 @@ def run_audit_artifact(
             "warnings": warnings,
         }
         _atomic_write_text(staging / "run.json", json.dumps(run, indent=2, default=_json_default))
+        _write_report_stage(staging, run, progress, timings, t_total)
         _finalise_run_dir(staging, final_dir)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -1287,6 +1301,7 @@ def run_hygiene_only(
             "warnings": list(report.warnings) + ["No labels used: hygiene-only scan (duplicates, near-duplicates, leakage)."],
         }
         _atomic_write_text(staging / "run.json", json.dumps(run, indent=2, default=_json_default))
+        _write_report_stage(staging, run, progress, timings)
         _finalise_run_dir(staging, final_dir)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -1422,15 +1437,60 @@ def list_decisions(run_dir: str | Path, *, latest_only: bool = False) -> List[Di
     return ReviewStore(run_dir / "review.sqlite").decisions(str(run["dataset_fingerprint"]), latest_only=latest_only)
 
 
+EXPORT_POLICIES = ("reviewed_only", "reviewed_plus_llm_accepted", "reviewed_plus_auto_flag")
+# run.json keys copied into audit_log.json so the export records how the run was made.
+AUDIT_LOG_RUN_KEYS = (
+    "run_id", "created_at", "dataset_name", "input", "column_mapping", "mode", "settings", "profile", "backbones",
+    "llm_provider", "llm_provider_effective", "llm_judge", "router_thresholds", "oof_folds", "rare_classes",
+    "estimated_noise_rate", "bucket_counts", "class_names", "versions", "warnings",
+)
+
+
 def export_run(run_dir: str | Path, policy: str = "reviewed_only", *, drop_exact_duplicates: bool = False,
                drop_test_leakage: bool = False) -> Dict[str, Path]:
-    """Write corrected data, change list and audit log to ``exports/`` (implemented in P4)."""
-    raise NotImplementedError("export_run is implemented in work package P4.")
+    """Write the corrected dataset, change list, dropped rows and audit log to ``exports/``.
+
+    The input file is never touched. A reviewer decision always overrides an
+    auto-applied suggestion; ``policy`` (DD7) only decides which suggestions are
+    applied where no reviewer has decided. The report is regenerated afterwards.
+    """
+    from datadoctor.review.outputs import ExportError, export_corrected
+
+    run_dir = Path(run_dir)
+    data = load_run(run_dir)
+    if data.scores is None:
+        raise AuditError("This is a hygiene-only run (no labels), so there is no corrected dataset to export. "
+                         "Its findings are in hygiene.csv and exports/report.html.")
+    if policy not in EXPORT_POLICIES:
+        raise AuditError(f"Unknown export policy {policy!r}; choose one of {list(EXPORT_POLICIES)}.")
+    try:
+        result = export_corrected(
+            run=data.run,
+            scores=data.scores,
+            hygiene=data.hygiene,
+            decisions=list_decisions(run_dir),
+            exports=run_dir / "exports",
+            policy=policy,
+            drop_exact_duplicates=drop_exact_duplicates,
+            drop_test_leakage=drop_test_leakage,
+            run_settings_keys=AUDIT_LOG_RUN_KEYS,
+        )
+    except ExportError as exc:
+        raise AuditError(str(exc)) from exc
+    files = dict(result.files)
+    files.update(build_report(run_dir))
+    return files
 
 
 def build_report(run_dir: str | Path) -> Dict[str, Path]:
-    """Write the human-readable HTML and Markdown report (implemented in P4)."""
-    raise NotImplementedError("build_report is implemented in work package P4.")
+    """Write ``exports/report.html`` (self-contained, offline) and ``exports/report.md``."""
+    from datadoctor.review.report import build_report_files
+
+    run_dir = Path(run_dir)
+    data = load_run(run_dir)
+    decisions = list_decisions(run_dir) if data.scores is not None and (run_dir / "review.sqlite").exists() else []
+    return build_report_files(run=data.run, scores=data.scores, hygiene=data.hygiene, decisions=decisions,
+                              exports=run_dir / "exports")
 
 
 __all__ = [
@@ -1442,6 +1502,7 @@ __all__ = [
     "RunData",
     "STAGES",
     "AuditPlan",
+    "EXPORT_POLICIES",
     "build_report",
     "build_scoring_view",
     "oof_fold_count",

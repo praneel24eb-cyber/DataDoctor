@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Literal, Optional
 import typer
@@ -257,15 +258,58 @@ def hygiene(
 
 @app.command()
 def export(
-    scores: str = typer.Argument(..., help="Scores CSV or Parquet file."),
-    database: str = typer.Option("review.sqlite", help="Append-only review database."),
-    fingerprint: str = typer.Option(..., help="Dataset fingerprint used when recording decisions."),
-    output: str = typer.Option("corrected.csv", help="Corrected CSV or Parquet output."),
+    run_dir: str = typer.Argument(..., help="Run directory (runs/<run_id>) to export."),
+    policy: str = typer.Option(
+        "reviewed_only",
+        help="Which labels change: reviewed_only (default: reviewer decisions only), "
+        "reviewed_plus_llm_accepted, or reviewed_plus_auto_flag. Reviewer decisions always win.",
+    ),
+    drop_exact_duplicates: bool = typer.Option(False, help="Drop later exact copies within a split (first copy kept)."),
+    drop_test_leakage: bool = typer.Option(False, help="Drop test rows that duplicate a training row."),
+    database: Optional[str] = typer.Option(None, help="Legacy: review database, when exporting a scores file."),
+    fingerprint: Optional[str] = typer.Option(None, help="Legacy: dataset fingerprint, when exporting a scores file."),
+    output: str = typer.Option("corrected.csv", help="Legacy: output path, when exporting a scores file."),
 ):
-    """Export latest reviewer decisions while preserving original score labels."""
-    from datadoctor.review import ReviewStore, export_decisions
-    corrected, audit_log = export_decisions(scores, ReviewStore(database), output, fingerprint=fingerprint)
-    console.print(f"Saved {corrected} and {audit_log}")
+    """Write the corrected dataset, change list, dropped rows, audit log and report to <run_dir>/exports/."""
+    from datadoctor import service
+
+    target = Path(run_dir)
+    if target.is_file() and fingerprint:
+        # Pre-P4 form: a scores file plus a review database.
+        from datadoctor.review import ReviewStore, export_decisions
+
+        corrected, audit_log = export_decisions(target, ReviewStore(database or "review.sqlite"), output, fingerprint=fingerprint)
+        console.print(f"Saved {corrected} and {audit_log}")
+        return
+    try:
+        files = service.export_run(target, policy, drop_exact_duplicates=drop_exact_duplicates, drop_test_leakage=drop_test_leakage)
+    except service.AuditError as exc:
+        console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1)
+    log = json.loads(files["audit_log"].read_text(encoding="utf-8"))
+    s = log["summary"]
+    console.print(
+        f"Policy {s['policy']}: {s['rows_exported']} of {s['rows_in_run']} rows exported, "
+        f"{s['rows_changed']} labels changed, {s['rows_dropped']} rows dropped."
+    )
+    for warning in log.get("warnings", []):
+        console.print(f"[yellow]{warning}[/yellow]")
+    for path in files.values():
+        console.print(f"  {path}")
+
+
+@app.command()
+def report(run_dir: str = typer.Argument(..., help="Run directory (runs/<run_id>).")):
+    """Regenerate <run_dir>/exports/report.html (self-contained, works offline) and report.md."""
+    from datadoctor import service
+
+    try:
+        files = service.build_report(run_dir)
+    except service.AuditError as exc:
+        console.print(f"[bold red]{exc}[/bold red]")
+        raise typer.Exit(code=1)
+    for path in files.values():
+        console.print(f"Saved {path}")
 
 
 if __name__ == "__main__":

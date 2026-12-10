@@ -133,13 +133,13 @@
 **Accept:** audits complete on every P2 fixture that has labels; the rare-class fixture completes with a `too_rare_to_score` row; a 1,000-row CSV runs end-to-end offline (mock LLM) in a test marked `slow`.
 
 ### P4 — Corrections and outputs (G5, G6)
-- [ ] `export_run(run_dir, policy, drop_exact_duplicates=False, drop_test_leakage=False)` writes to `exports/`:
+- [x] `export_run(run_dir, policy, drop_exact_duplicates=False, drop_test_leakage=False)` writes to `exports/`:
   - `corrected.<input format>` and `corrected.csv`: **all rows**, with `sample_id, text, split, original_label, final_label, label_source (original | human | llm_accepted | auto_flag_suggested), changed, route_bucket, fused_score, decision_id`. Labels are class **names**, and `*_id` columns hold the integers.
   - `changes_only.csv`: only the rows where `changed`.
   - `dropped_rows.csv`: rows removed by a hygiene drop flag, with the reason.
   - `audit_log.json`: all decisions, the policy, the drop flags, the input sha256, `run.json` settings and the DataDoctor version.
-- [ ] Policies (DD7): `reviewed_only` (default), `reviewed_plus_llm_accepted`, `reviewed_plus_auto_flag`. A human decision always overrides an auto-applied suggestion.
-- [ ] `build_report(run_dir)` writes `report.html` (self-contained: inline CSS, charts as inline SVG or base64 PNG, no CDN) and `report.md`. Contents:
+- [x] Policies (DD7): `reviewed_only` (default), `reviewed_plus_llm_accepted`, `reviewed_plus_auto_flag`. A human decision always overrides an auto-applied suggestion.
+- [x] `build_report(run_dir)` writes `report.html` (self-contained: inline CSS, charts as inline SVG or base64 PNG, no CDN) and `report.md`. Contents:
   - dataset summary and validation warnings;
   - estimated noise rate, labelled "estimate";
   - bucket counts and LLM calls used vs. N;
@@ -148,7 +148,7 @@
   - review progress;
   - a list of output files and the settings used.
   The report is regenerated at export.
-- [ ] CLI: `datadoctor export <run_dir> --policy ... [--drop-exact-duplicates] [--drop-test-leakage]` and `datadoctor report <run_dir>`.
+- [x] CLI: `datadoctor export <run_dir> --policy ... [--drop-exact-duplicates] [--drop-test-leakage]` and `datadoctor report <run_dir>`.
 
 **Accept:** row count is preserved (minus explicit drops); class names are correct; each policy is tested; originals are untouched; the report renders offline (test that the HTML has no external URLs); for every input format, re-loading the exported corrected file gives back the same text and final labels.
 
