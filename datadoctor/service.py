@@ -132,6 +132,12 @@ class ColumnMapping:
     # Explicit opt-in: audit these columns joined with a space as the text
     # (e.g. ["title", "description"]); text_col is then ignored.
     text_join: Optional[List[str]] = None
+    # "text" (default), "tabular" (no text column: feature columns only) or "text_tabular" (text plus features).
+    mode: str = "text"
+    # Feature columns for the tabular modes; None = every usable column that is not a role column.
+    feature_cols: Optional[List[str]] = None
+    # Merge labels that differ only by case/spacing ("Positive", "positive "); False undoes the merge.
+    merge_label_variants: bool = True
 
     @property
     def effective_text_col(self) -> str:
@@ -198,12 +204,24 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+_MAPPING_DEFAULTS = {"mode": "text", "feature_cols": None, "merge_label_variants": True}
+
+
+def _mapping_for_hash(mapping: ColumnMapping) -> Dict[str, Any]:
+    """The mapping as hashed into run ids: fields added later are left out at their defaults (ids stay stable)."""
+    data = asdict(mapping)
+    for key, default in _MAPPING_DEFAULTS.items():
+        if data.get(key) == default:
+            data.pop(key, None)
+    return data
+
+
 def compute_run_id(input_sha256: str, mapping: ColumnMapping, settings: AuditSettings) -> str:
     """Short, filesystem-safe hash of (input content, column mapping, settings, version)."""
     payload = json.dumps(
         {
             "input_sha256": input_sha256,
-            "mapping": asdict(mapping),
+            "mapping": _mapping_for_hash(mapping),
             "settings": asdict(settings),
             "datadoctor_version": DATADOCTOR_VERSION,
             "run_format_version": RUN_FORMAT_VERSION,
@@ -412,28 +430,146 @@ def inspect_file(path: str | Path, *, header: Optional[bool] = None) -> FileInsp
 def suggested_mapping(inspection: FileInspection, **overrides: Optional[str]) -> ColumnMapping:
     """The auto-suggested mapping, with any non-None override applied."""
     s = inspection.suggestion
-    mapping = ColumnMapping(text_col=s.text_col or "", label_col=s.label_col, split_col=s.split_col, id_col=s.id_col)
+    mapping = ColumnMapping(text_col=s.text_col or "", label_col=s.label_col, split_col=s.split_col, id_col=s.id_col,
+                            mode="tabular" if s.mode == "tabular" else "text")
     for key, value in overrides.items():
         if value is not None:
             setattr(mapping, key, value)
-    if not mapping.text_col:
-        raise AuditError("No text column found. Choose the column that holds the text.")
+    if not mapping.text_col and mapping.mode != "tabular":
+        raise AuditError(
+            "No text column found. Choose the column that holds the text, or use a file with feature columns "
+            "and a label column (tabular mode)."
+        )
     return mapping
 
 
-def validate_input(inspection: FileInspection, mapping: ColumnMapping, settings: Optional[AuditSettings] = None) -> ValidationReport:
-    """The validation report shown before a run (rows dropped, classes, ids, long texts, encoding)."""
-    settings = settings or AuditSettings()
-    return universal.validate_mapping(
-        inspection,
-        mapping.text_col,
-        mapping.label_col,
-        split_col=mapping.split_col,
-        id_col=mapping.id_col,
-        true_label_col=mapping.true_label_col if settings.mode == "benchmark" else None,
-        backbone_id=settings.backbone_a,
-        join_text_cols=mapping.text_join,
+TABULAR_MODES = ("tabular", "text_tabular")
+MODE_LABELS = {"text": "Text", "tabular": "Tabular", "text_tabular": "Text + tabular"}
+
+
+def _unsupported_report(inspection: FileInspection, mapping: ColumnMapping, code: str, reason: str) -> ValidationReport:
+    n = int(len(inspection.dataframe))
+    report = ValidationReport(
+        rows_read=n, rows_kept=n, encoding=inspection.encoding, has_labels=bool(mapping.label_col),
+        can_audit_labels=False, blocking_reason=reason, blocking_code=code, hygiene_only_available=False,
+        quality_scan_available=n >= 5 and len(inspection.dataframe.columns) >= 1, mode=mapping.mode,
+        header_row=inspection.details.get("header"), warnings=list(inspection.warnings),
     )
+    return report
+
+
+def _continuous_message(column: str) -> str:
+    return (
+        f"The only candidate for a label is {column!r}, which is a continuous number (a measurement or amount), "
+        "not a set of classes. DataDoctor audits class labels, so it cannot check a regression target. "
+        "Choose a column with a small set of categories as the label, or run a data-quality scan."
+    )
+
+
+def _feature_columns(inspection: FileInspection, mapping: ColumnMapping) -> List[str]:
+    roles = {mapping.label_col, mapping.split_col, mapping.id_col, mapping.true_label_col, mapping.text_col, *(mapping.text_join or [])}
+    if mapping.feature_cols is not None:
+        missing = [c for c in mapping.feature_cols if c not in inspection.dataframe.columns]
+        if missing:
+            raise AuditError(f"Feature column(s) {missing} are not in the file. Available columns: {list(map(str, inspection.dataframe.columns))}")
+        return [c for c in mapping.feature_cols if c not in roles]
+    kinds = inspection.suggestion.kinds
+    return [str(c) for c in inspection.dataframe.columns if kinds.get(str(c)) in ("numeric", "categorical") and str(c) not in roles]
+
+
+def _has_text(inspection: FileInspection, mapping: ColumnMapping) -> bool:
+    cols = set(map(str, inspection.dataframe.columns))
+    if mapping.text_join:
+        return all(c in cols for c in mapping.text_join)
+    return bool(mapping.text_col) and mapping.text_col in cols
+
+
+def _precheck(inspection: FileInspection, mapping: ColumnMapping) -> Optional[ValidationReport]:
+    """Explain, instead of failing, a file with nothing the audit can use."""
+    s = inspection.suggestion
+    if mapping.mode not in ("text", *TABULAR_MODES):
+        raise AuditError(f"Unknown input mode {mapping.mode!r}: use 'text', 'tabular' or 'text_tabular'.")
+    has_text = _has_text(inspection, mapping)
+    if mapping.mode in ("text", "text_tabular") and not has_text:
+        if mapping.mode == "text" and s.image_cols and not s.feature_cols:
+            return _unsupported_report(inspection, mapping, "image_paths",
+                f"The file points to image files (column {s.image_cols[0]!r}) but contains no text or numeric columns. "
+                "DataDoctor audits text and tabular labels, so it cannot check labels on images.")
+        if not mapping.label_col and s.continuous_target:
+            return _unsupported_report(inspection, mapping, "continuous_target", _continuous_message(s.continuous_target))
+        if not mapping.label_col:
+            return _unsupported_report(inspection, mapping, "no_label",
+                "No label column was found, so labels cannot be audited. This is a data-quality scan candidate: "
+                "it profiles the columns, flags constant and ID-like columns, duplicates, outliers and sign anomalies.")
+        return _unsupported_report(inspection, mapping, "no_text_or_features",
+            "No text column was chosen. Choose the column that holds the text, or switch to tabular mode to audit "
+            "the labels from the other columns.")
+    if not mapping.label_col and s.continuous_target:
+        return _unsupported_report(inspection, mapping, "continuous_target", _continuous_message(s.continuous_target))
+    if not mapping.label_col:
+        if mapping.mode == "tabular" or not has_text:
+            return _unsupported_report(inspection, mapping, "no_label",
+                "No label column was found, so labels cannot be audited. A data-quality scan can still profile the "
+                "columns and flag duplicates, outliers and sign anomalies.")
+        return None
+    if mapping.mode in TABULAR_MODES:
+        from datadoctor import tabular
+
+        cols = _feature_columns(inspection, mapping)
+        numeric, categorical, _, _ = tabular.split_feature_types(inspection.dataframe, cols)
+        if not numeric and not categorical:
+            return _unsupported_report(inspection, mapping, "no_text_or_features",
+                "No usable feature columns: the other columns are constant, IDs, dates, URLs or have too many "
+                "categories. There is nothing to compare the labels against.")
+    return None
+
+
+def _prepare(inspection: FileInspection, mapping: ColumnMapping, settings: AuditSettings, *, true_label_col: Optional[str]):
+    """Clean the frame under a mapping. Returns (frame, report, feature columns used or None)."""
+    from datadoctor import tabular
+
+    df = inspection.dataframe
+    text_col, join = mapping.text_col, mapping.text_join
+    feature_cols: Optional[List[str]] = None
+    if mapping.mode in TABULAR_MODES:
+        feature_cols = _feature_columns(inspection, mapping)
+        if mapping.mode == "tabular":
+            df = df.copy()
+            df[tabular.ROW_TEXT_COL] = tabular.serialise_rows(df, feature_cols)
+            text_col, join = tabular.ROW_TEXT_COL, None
+    frame, report = universal.prepare_labelled_frame(
+        df, text_col, mapping.label_col, split_col=mapping.split_col, id_col=mapping.id_col, true_label_col=true_label_col,
+        encoding=inspection.encoding, backbone_id=settings.backbone_a, join_text_cols=join,
+        merge_label_variants=mapping.merge_label_variants,
+        count_tokens=mapping.mode != "tabular",
+    )
+    report.mode = mapping.mode
+    report.warnings = list(inspection.warnings) + report.warnings
+    report.header_row = inspection.details.get("header")
+    if feature_cols is not None:
+        numeric, categorical, dropped, notes = tabular.split_feature_types(frame, feature_cols)
+        report.feature_cols = numeric + categorical
+        report.feature_notes = notes
+        if mapping.mode == "tabular":
+            report.text_columns = list(feature_cols)
+            report.language = {}
+            report.warnings = [w for w in report.warnings if "do not look English" not in w]
+    return frame, report, feature_cols
+
+
+def validate_input(inspection: FileInspection, mapping: ColumnMapping, settings: Optional[AuditSettings] = None) -> ValidationReport:
+    """The validation report shown before a run (rows dropped, classes, ids, long texts, encoding).
+
+    Never raises for data problems: a file that cannot be audited gets ``can_audit_labels=False``, a stable
+    ``blocking_code`` and a plain-language ``blocking_reason``.
+    """
+    settings = settings or AuditSettings()
+    blocked = _precheck(inspection, mapping)
+    if blocked is not None:
+        return blocked
+    _, report, _ = _prepare(inspection, mapping, settings,
+                            true_label_col=mapping.true_label_col if settings.mode == "benchmark" else None)
+    return report
 
 
 def _stratified_subsample(df: pd.DataFrame, label_col: str, max_rows: int, seed: int) -> pd.DataFrame:
@@ -465,29 +601,25 @@ def load_dataset(
     if not mapping.label_col:
         raise AuditError("A label column is required to audit labels; use the hygiene-only scan for unlabelled data.")
     true_label_col = mapping.true_label_col if settings.mode == "benchmark" else None
-    df, report = universal.prepare_labelled_frame(
-        inspection.dataframe,
-        mapping.text_col,
-        mapping.label_col,
-        split_col=mapping.split_col,
-        id_col=mapping.id_col,
-        true_label_col=true_label_col,
-        encoding=inspection.encoding,
-        backbone_id=settings.backbone_a,
-        join_text_cols=mapping.text_join,
-    )
-    report.warnings = list(inspection.warnings) + report.warnings
-    report.header_row = inspection.details.get("header")
+    blocked = _precheck(inspection, mapping)
+    if blocked is not None:
+        raise AuditError(blocked.blocking_reason or "This file cannot be audited.")
+    df, report, feature_cols = _prepare(inspection, mapping, settings, true_label_col=true_label_col)
     if not report.can_audit_labels:
         raise AuditError(report.blocking_reason or "This file cannot be audited.")
     if settings.max_rows is not None and len(df) > settings.max_rows:
         df = _stratified_subsample(df, mapping.label_col, settings.max_rows, settings.seed).reset_index(drop=True)
         report.warnings.append(f"Audited a stratified sample of {len(df)} of {report.rows_kept} rows (max_rows).")
 
+    text_name = mapping.effective_text_col
+    if mapping.mode == "tabular":
+        from datadoctor import tabular
+
+        text_name = tabular.ROW_TEXT_COL
     try:
         artifact = load_from_dataframe(
             df,
-            text_col=mapping.effective_text_col,
+            text_col=text_name,
             label_col=mapping.label_col,
             split_col=universal.SPLIT_COL,
             true_label_col=true_label_col,
@@ -496,6 +628,21 @@ def load_dataset(
         )
     except (KeyError, ValueError) as exc:
         raise AuditError(str(exc)) from exc
+    if feature_cols is not None:
+        from datadoctor import tabular
+
+        try:
+            feats = tabular.build_features(df, feature_cols, fit_mask=(df[universal.SPLIT_COL] == "train").to_numpy(), seed=settings.seed)
+        except ValueError as exc:
+            raise AuditError(str(exc)) from exc
+        artifact.meta["representation"] = {"mode": mapping.mode, **feats.summary()}
+        if mapping.mode == "tabular":
+            artifact.embeddings["A"] = feats.matrix_a
+            artifact.embeddings["B"] = feats.matrix_b
+        else:
+            artifact.meta["tabular_matrix_a"] = feats.matrix_a
+        report.feature_cols = feats.numeric_cols + feats.categorical_cols
+        report.feature_notes = feats.notes
     artifact.meta["source_row"] = df[universal.SOURCE_ROW_COL].to_numpy(dtype=np.int64)
     if mapping.id_col:
         artifact.meta["source_id"] = df[mapping.id_col].astype(str).to_numpy()
@@ -561,6 +708,12 @@ def plan_audit(
     settings = settings or AuditSettings()
     artifact = load_dataset(inspection, mapping, settings)
     n = int(len(artifact.sample_ids))
+    if artifact.meta.get("representation", {}).get("mode") == "tabular":
+        return AuditPlan(
+            n_rows=n, backbones={}, estimated_seconds=0.0, estimate_source="no text embedding: the features are the representation",
+            needs_choice=False, quick_rows=min(QUICK_AUDIT_ROWS, n),
+            message="Tabular audit: no embedding model is needed, so it starts immediately.",
+        )
     cache_root = Path(cache_dir) if cache_dir is not None else default_cache_dir()
     runs_root = Path(runs_dir) if runs_dir is not None else default_runs_dir()
     backbones: Dict[str, Dict[str, Any]] = {}
@@ -1116,6 +1269,14 @@ def run_audit_artifact(
                 f"Embedding with backbone {role} ({backbone})",
             )
         chunk_stats = {k: v for k, v in chunk_stats.items() if v}
+        tab_a = artifact.meta.pop("tabular_matrix_a", None)
+        if tab_a is not None:
+            # Text + tabular: backbone A is the text embedding concatenated with the standardised features
+            # (each block scaled to unit length, so neither dominates). Backbone B stays the second text model.
+            from datadoctor.tabular import l2_normalise
+
+            artifact.embeddings["A"] = np.hstack([l2_normalise(np.asarray(artifact.embeddings["A"], dtype=np.float32)),
+                                                  l2_normalise(tab_a)]).astype(np.float32)
 
         hygiene_report = _stage(progress, timings, "hygiene", lambda: scan_dataset_hygiene(artifact), "Scanning for duplicates and leakage")
 
@@ -1309,6 +1470,7 @@ def run_audit_artifact(
             "input": input_info or {},
             "column_mapping": asdict(mapping) if mapping is not None else None,
             "validation": validation,
+            **({"representation": artifact.meta["representation"]} if "representation" in artifact.meta else {}),
             "mode": settings.mode,
             "settings": asdict(settings),
             "profile": settings.profile,

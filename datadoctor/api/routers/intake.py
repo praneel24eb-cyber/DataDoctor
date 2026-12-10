@@ -116,8 +116,12 @@ def get_upload(dataset_id: str, request: Request, header: Optional[bool] = None)
 def _mapping(insp: service.FileInspection, m: MappingIn) -> service.ColumnMapping:
     sug = insp.suggestion
     text_join = m.text_join or None
+    mode = m.mode or ("tabular" if sug.mode == "tabular" else "text")
     return service.ColumnMapping(
-        text_col=m.text_col or (text_join[0] if text_join else sug.text_col),
+        text_col=m.text_col or (text_join[0] if text_join else sug.text_col) or "",
+        mode=mode,
+        feature_cols=m.feature_cols,
+        merge_label_variants=m.merge_label_variants,
         label_col=m.label_col if m.label_col is not None else sug.label_col,
         split_col=m.split_col,
         id_col=m.id_col,
@@ -172,8 +176,6 @@ def validate(dataset_id: str, body: ValidateIn, request: Request) -> ValidateOut
     insp = _inspect(request, dataset_id, body.header)
     mapping = _mapping(insp, body.mapping)
     settings = _settings(body.settings)
-    if not mapping.text_col and not mapping.text_join:
-        raise HTTPException(422, "Choose the text column.")
     try:
         report = service.validate_input(insp, mapping, settings)
     except service.AuditError as exc:
@@ -201,6 +203,8 @@ def start_audit(body: AuditIn, request: Request) -> JobOut:
     mapping = _mapping(insp, body.mapping)
     runs_dir, cache_dir, llm_cache = request.app.state.runs_dir, request.app.state.cache_dir, request.app.state.llm_cache_path
     if body.hygiene_only:
+        if not service._has_text(insp, mapping):
+            raise HTTPException(422, "A duplicate scan needs a text column. Choose the text column first.")
         hyg_settings = service.AuditSettings(backbone_a=service.PROFILES[body.settings.profile][0], llm_provider="none")
         hyg_mapping = service.ColumnMapping(text_col=mapping.text_col, label_col=None, split_col=mapping.split_col, text_join=mapping.text_join)
         job_id = service.compute_run_id(insp.sha256, hyg_mapping, hyg_settings) + "h"

@@ -73,7 +73,7 @@ def main() -> None:
 
     variants = base.copy()
     variants["label"] = [
-        {"finance": "Finance", "health": "Health", "sport": "Sport"}[l] if i % 3 else {"finance": "finance ", "health": "health", "sport": " SPORT"}[l]
+        {"finance": "Finance", "health": "Health", "sport": "Sport"}[l] if (i // 3) % 3 else {"finance": "finance ", "health": "health", "sport": " SPORT"}[l]
         for i, l in enumerate(variants["label"])
     ]
     variants.to_csv(OUT / "label_variants.csv", index=False)

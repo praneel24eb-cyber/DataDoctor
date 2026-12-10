@@ -124,6 +124,10 @@ class MappingIn(BaseModel):
     id_col: Optional[str] = None
     true_label_col: Optional[str] = None
     text_join: Optional[List[str]] = None
+    # None = the detected mode ("text", or "tabular" when the file has no text column).
+    mode: Optional[Literal["text", "tabular", "text_tabular"]] = None
+    feature_cols: Optional[List[str]] = None
+    merge_label_variants: bool = True
 
 
 class SettingsIn(BaseModel):
@@ -237,6 +241,9 @@ class Summary(BaseModel):
     dev_data: bool = False
     # Built by scripts/build_demo.py: no input file, so no live LLM re-run (UI disables the action).
     prebuilt: bool = False
+    # "text" | "tabular" | "text_tabular": how the rows were represented for the audit.
+    input_mode: Literal["text", "tabular", "text_tabular"] = "text"
+    representation: Optional[Dict[str, Any]] = None
     banner: Optional[str] = None
     n_rows: int
     n_train: int

@@ -109,6 +109,7 @@ def summary(ds: str, request: Request) -> Summary:
         "ds": ds, "kind": str(run.get("kind") or "audit"), "mode": str(run.get("mode") or "real-use"),
         "dataset_name": str(run.get("dataset_name") or ds), "file_name": (run.get("input") or {}).get("file_name"),
         "fingerprint": run.get("dataset_fingerprint"), "created_at": run.get("created_at"), "dev_data": bool(demo.get("dev_data")), "prebuilt": service.run_is_prebuilt(run),
+        "input_mode": (run.get("representation") or {}).get("mode", "text"), "representation": run.get("representation"),
         "banner": demo.get("banner"), "n_rows": int(run.get("n_rows", 0)), "class_names": ctx.class_names,
         "hygiene": _hygiene_counts(ctx), "warnings": list(run.get("warnings") or []), "rare_classes": dict(run.get("rare_classes") or {}),
         "oof_folds": run.get("oof_folds"), "suspected_definition": SUSPECTED_DEFINITION,

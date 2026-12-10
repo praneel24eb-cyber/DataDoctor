@@ -79,6 +79,14 @@ class ColumnSuggestion:
     # Offered, never applied automatically: two adjacent long text columns
     # (e.g. title + description) that the user may choose to join as the text.
     text_join: Optional[List[str]] = None
+    # "text" (a text column), "tabular" (no text column: features only) or "none" (nothing auditable found).
+    mode: str = "text"
+    # Columns usable as tabular features (offered for "tabular" and "text_tabular"), and why others are skipped.
+    feature_cols: List[str] = field(default_factory=list)
+    excluded_columns: Dict[str, str] = field(default_factory=dict)
+    kinds: Dict[str, str] = field(default_factory=dict)
+    image_cols: List[str] = field(default_factory=list)
+    continuous_target: Optional[str] = None
     reasons: Dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -143,8 +151,20 @@ class ValidationReport:
     has_labels: bool = True
     can_audit_labels: bool = False
     blocking_reason: Optional[str] = None
+    # Stable machine-readable reason: no_label, no_text_or_features, continuous_target, single_class,
+    # too_few_rows, too_few_classes, image_paths, bad_split ... (None when auditable).
+    blocking_code: Optional[str] = None
     hygiene_only_available: bool = True
+    quality_scan_available: bool = True
     warnings: List[str] = field(default_factory=list)
+    # "text" | "tabular" | "text_tabular"
+    mode: str = "text"
+    feature_cols: List[str] = field(default_factory=list)
+    feature_notes: List[str] = field(default_factory=list)
+    # [{"canonical": "Positive", "variants": [{"value": "positive ", "count": 3}, ...]}]
+    label_variants: List[Dict[str, Any]] = field(default_factory=list)
+    label_variants_merged: bool = False
+    labels_merged_rows: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -680,64 +700,165 @@ def join_text_columns(df: pd.DataFrame, columns: Sequence[str], sep: str = " ") 
     return out, name
 
 
+_URL_RE = re.compile(r"^(https?://|www\.)", re.I)
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?")
+_SLASH_DATE_RE = re.compile(r"^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$")
+_IMAGE_EXT = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp")
+_ID_TOKENS = {"id", "uid", "guid", "uuid", "idx", "index", "key"}
+_DATE_TOKENS = {"date", "time", "timestamp", "datetime", "created", "updated", "modified", "dob"}
+FEATURE_MAX_CARDINALITY = 50  # categorical columns with more distinct values are not used as features
+
+
+def _name_tokens(name: str) -> set:
+    spaced = re.sub(r"([a-z])([A-Z])", r"\1_\2", str(name))
+    return {t for t in re.split(r"[^a-z0-9]+", spaced.lower()) if t}
+
+
+def _is_continuous(series: pd.Series, max_card: int) -> bool:
+    """A numeric column that is not a small set of classes (floats with many values, or counts/amounts)."""
+    if not pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+        return False
+    values = series.dropna()
+    if values.empty:
+        return False
+    nunique = int(values.nunique())
+    integral = bool(np.all(np.isclose(values.to_numpy(dtype=float), np.round(values.to_numpy(dtype=float)))))
+    if not integral:
+        return nunique > 10
+    return nunique > max_card and nunique > 0.5 * len(values)
+
+
+def column_kind(series: pd.Series, name: str, n: int, max_card: int) -> str:
+    """Classify a column: empty, constant, url, image_path, date, id, text, numeric or categorical."""
+    values = series.dropna()
+    if values.empty:
+        return "empty"
+    nunique = int(values.astype(str).nunique())
+    if nunique <= 1:
+        return "constant"
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return "date"
+    strings = _string_values(series)
+    mostly_str = len(strings) >= 0.9 * len(values)
+    tokens = _name_tokens(name)
+    if mostly_str:
+        sample = strings.head(2000).str.strip()
+
+        def share(fn: Any) -> float:
+            return float(sample.map(fn).mean())
+
+        if share(lambda v: bool(_URL_RE.match(v))) >= 0.8:
+            return "url"
+        if share(lambda v: v.lower().endswith(_IMAGE_EXT)) >= 0.8:
+            return "image_path"
+        if share(lambda v: bool(_ISO_DATE_RE.match(v) or _SLASH_DATE_RE.match(v))) >= 0.8:
+            return "date"
+    if tokens & _DATE_TOKENS and mostly_str and nunique > 1:
+        return "date"
+    if tokens & _ID_TOKENS and nunique >= 0.9 * n and n >= 2:
+        return "id"
+    if mostly_str:
+        mean_len = float(strings.str.len().mean())
+        mean_words = float(strings.str.split().str.len().mean())
+        spread = nunique > max_card and (nunique > 20 or nunique >= 0.5 * n)
+        if (mean_len >= 25 or mean_words >= 4) and spread:
+            return "text"
+        if mean_words >= 2.5 and spread and nunique >= 0.9 * n:
+            return "text"  # short phrases, nearly all different: free text, not categories
+    if n >= 2 and nunique == n and not series.isna().any():
+        if pd.api.types.is_integer_dtype(series):
+            span = float(values.max() - values.min()) + 1
+            if span <= 1.5 * n:  # near-consecutive integers: a row counter, not a measurement
+                return "id"
+        elif mostly_str and float(strings.str.len().mean()) <= 40:
+            return "id"
+    if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
+        return "numeric" if _is_continuous(series, max_card) else "categorical"
+    return "categorical"
+
+
 def suggest_columns(df: pd.DataFrame) -> ColumnSuggestion:
-    """Suggest text, label, split and id columns (the user can always override)."""
+    """Suggest text, label, split, id and feature columns (the user can always override)."""
     n = len(df)
     s = ColumnSuggestion()
     columns = [str(c) for c in df.columns]
+    max_card = max(MIN_CLASSES, min(100, n // 5))
 
     split_cands = [c for c in columns if _split_like(df[c])]
     if split_cands:
         s.split_col = sorted(split_cands, key=lambda c: (_hint_rank(c, ("split", "subset", "fold", "partition")), columns.index(c)))[0]
         s.reasons["split_col"] = "values are only train/test/val/dev"
 
-    text_scores = []
-    for c in columns:
-        if c == s.split_col:
-            continue
-        strings = _string_values(df[c])
-        if len(strings) < max(1, 0.5 * df[c].notna().sum()) or strings.empty:
-            continue
-        text_scores.append((float(strings.str.len().mean()), -_hint_rank(c, TEXT_NAME_HINTS), c))
-    if text_scores:
-        s.text_col = max(text_scores)[2]
+    kinds = {c: column_kind(df[c], c, n, max_card) for c in columns}
+    if s.split_col:
+        kinds[s.split_col] = "split"
+    s.kinds = kinds
+    s.image_cols = [c for c in columns if kinds[c] == "image_path"]
+
+    text_cands = [c for c in columns if kinds[c] == "text"]
+    if text_cands:
+        s.text_col = max(text_cands, key=lambda c: (float(_string_values(df[c]).str.len().mean()), -_hint_rank(c, TEXT_NAME_HINTS)))
         s.reasons["text_col"] = "string column with the longest average length"
-        s.text_join = _adjacent_text_pair(df, columns, s.text_col)
+        pair = _adjacent_text_pair(df, columns, s.text_col)
+        s.text_join = pair if pair and all(kinds.get(c) == "text" for c in pair) else None
         if s.text_join:
             s.reasons["text_join"] = (
                 f"'{s.text_join[0]}' and '{s.text_join[1]}' are adjacent long text columns "
                 "(like title + description); you can choose to join them as the text"
             )
 
-    max_card = max(MIN_CLASSES, min(100, n // 5))
     label_cands = []
     for c in columns:
-        if c in (s.text_col, s.split_col):
+        if kinds[c] != "categorical":
             continue
         n_unique = int(df[c].dropna().nunique())
         if MIN_CLASSES <= n_unique <= max_card:
-            label_cands.append((_hint_rank(c, LABEL_NAME_HINTS), -n_unique, -columns.index(c), c))
+            col = df[c]
+            type_rank = 0 if col.map(lambda v: isinstance(v, str)).mean() > 0.5 else (2 if pd.api.types.is_float_dtype(col) else 1)
+            label_cands.append((_hint_rank(c, LABEL_NAME_HINTS), type_rank, -n_unique, -columns.index(c), c))
     if label_cands:
-        s.label_col = min(label_cands)[3]
+        s.label_col = min(label_cands)[4]
         s.reasons["label_col"] = f"{int(df[s.label_col].dropna().nunique())} distinct values (between 2 and {max_card})"
+    else:
+        # A label-named column with one value is still the label: validation then explains "only one class".
+        single = [c for c in columns if kinds[c] == "constant" and _hint_rank(c, LABEL_NAME_HINTS) < 2]
+        if single:
+            s.label_col = single[0]
+            s.reasons["label_col"] = "the only candidate, but it has a single value"
+        target_names = LABEL_NAME_HINTS + ("price", "score", "value", "amount", "salary", "rating", "cost", "income", "revenue")
+        numeric = [c for c in columns if kinds[c] == "numeric" and _hint_rank(c, target_names) < 2]
+        if numeric and not single:
+            s.continuous_target = numeric[0]
 
-    id_cands = []
-    for c in columns:
-        if c in (s.text_col, s.label_col, s.split_col):
-            continue
-        col = df[c]
-        if col.isna().any() or col.nunique() != n or n < 2:
-            continue
-        rank = _hint_rank(c, ID_NAME_HINTS)
-        strings = _string_values(col)
-        if rank == 2 and not (pd.api.types.is_integer_dtype(col) or len(strings) == len(col)):
-            continue
-        if rank == 2 and len(strings) and strings.str.len().mean() > 40:
-            continue
-        id_cands.append((rank, columns.index(c), c))
+    id_cands = [c for c in columns if kinds[c] == "id" and c not in (s.text_col, s.label_col, s.split_col)
+                and not df[c].isna().any() and df[c].nunique() == n]  # suggested only when every value is unique
     if id_cands:
-        s.id_col = min(id_cands)[2]
+        s.id_col = min(id_cands, key=lambda c: (_hint_rank(c, ID_NAME_HINTS), columns.index(c)))
         s.reasons["id_col"] = "every value is unique"
+
+    roles = {c for c in (s.text_col, s.label_col, s.split_col, s.id_col) if c}
+    skip_reason = {
+        "constant": "the same value in every row", "empty": "no values", "url": "web addresses (not a feature)",
+        "image_path": "image file paths (images are not audited)", "date": "dates are not used as features",
+        "id": "looks like an ID (a unique value per row)", "text": "free text (use it as the text, or join it)",
+    }
+    for c in columns:
+        if c in roles:
+            continue
+        kind = kinds[c]
+        if kind in skip_reason:
+            s.excluded_columns[c] = skip_reason[kind]
+        elif kind == "categorical" and int(df[c].dropna().nunique()) > FEATURE_MAX_CARDINALITY:
+            s.excluded_columns[c] = f"more than {FEATURE_MAX_CARDINALITY} distinct values (too many categories)"
+        else:
+            s.feature_cols.append(c)
+    if s.text_col:
+        s.mode = "text"
+    elif s.feature_cols and s.label_col:
+        s.mode = "tabular"
+        s.reasons["mode"] = "no text column: the labelled columns are used as tabular features"
+    else:
+        s.mode = "none"
     return s
 
 
@@ -821,6 +942,40 @@ def _normalise_label(value: Any) -> Any:
     return value
 
 
+def _merge_label_variants(labels: pd.Series) -> Tuple[pd.Series, List[Dict[str, Any]]]:
+    """Group string labels that differ only by case or spacing ("Positive", "positive ").
+
+    The canonical spelling is the most frequent variant. Returns (merged labels, variant list); the list
+    has one entry per group with more than one spelling, so the user can see (and undo) the merge.
+    """
+    spaced = labels.map(lambda v: re.sub(r"\s+", " ", v).strip() if isinstance(v, str) else v)
+    keys = spaced.map(lambda v: v.casefold() if isinstance(v, str) else v)
+    out = spaced.copy()
+    variants: List[Dict[str, Any]] = []
+    for key in keys[keys.map(lambda v: isinstance(v, str))].unique():
+        mask = keys == key
+        counts = labels[mask].value_counts()
+        raw_counts = spaced[mask].value_counts()
+        if len(counts) < 2:
+            continue
+        canonical = sorted(raw_counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+        out[mask] = canonical
+        variants.append({
+            "canonical": canonical,
+            "variants": [{"value": str(v), "count": int(c)} for v, c in sorted(counts.items(), key=lambda kv: (-kv[1], str(kv[0])))],
+        })
+    variants.sort(key=lambda d: d["canonical"])
+    return out, variants
+
+
+def _continuous_label(values: pd.Series) -> bool:
+    """True when the chosen label column is a measurement, not a set of classes."""
+    numeric = pd.to_numeric(values, errors="coerce")
+    if numeric.isna().mean() > 0.05:
+        return False
+    return _is_continuous(numeric, max(MIN_CLASSES, min(100, len(values) // 5)))
+
+
 def prepare_labelled_frame(
     df: pd.DataFrame,
     text_col: str,
@@ -833,6 +988,7 @@ def prepare_labelled_frame(
     count_tokens: bool = True,
     backbone_id: str = "minilm_l6",
     join_text_cols: Optional[Sequence[str]] = None,
+    merge_label_variants: bool = True,
 ) -> Tuple[pd.DataFrame, ValidationReport]:
     """Clean a parsed frame under a column mapping and report what changed.
 
@@ -878,6 +1034,22 @@ def prepare_labelled_frame(
         if len(kinds) > 1:
             work[label_col] = work[label_col].astype(str)
             warnings.append("The label column mixes numbers and text; all labels are treated as text.")
+        if label_col is not None and len(work):
+            merged, variants = _merge_label_variants(work[label_col])
+            report.label_variants = variants
+            if variants and merge_label_variants:
+                report.labels_merged_rows = int((merged != work[label_col]).sum())
+                work[label_col] = merged
+                report.label_variants_merged = True
+                warnings.append(
+                    f"Merged label spellings that differ only by case or spacing in {len(variants)} class(es) "
+                    f"({report.labels_merged_rows} rows changed). You can undo this on Data Intake."
+                )
+            elif variants:
+                warnings.append(
+                    f"{len(variants)} class(es) have spellings that differ only by case or spacing and are kept apart "
+                    "(merging is switched off)."
+                )
 
     if true_label_col is not None:
         work[true_label_col] = work[true_label_col].map(_normalise_label)
@@ -929,35 +1101,65 @@ def prepare_labelled_frame(
 
     if label_col is None:
         report.can_audit_labels = False
-        report.blocking_reason = report.blocking_reason or "No label column: only a hygiene scan (duplicates, near-duplicates, leakage) is possible."
+        if report.blocking_reason is None:
+            report.blocking_code = "no_label"
+            report.blocking_reason = (
+                "No label column was chosen, so labels cannot be audited. You can still scan for duplicates and "
+                "near-duplicates, or run a data-quality scan of the other columns."
+            )
         return work.reset_index(drop=True), report
 
+    if report.blocking_reason is not None:
+        report.blocking_code = report.blocking_code or "bad_split"
     train = work[SPLIT_COL] == "train"
     counts = work.loc[train, label_col].astype(str).value_counts()
     report.class_counts = {str(k): int(v) for k, v in counts.items()}
     report.n_classes = int(len(counts))
     report.rare_classes = {k: v for k, v in report.class_counts.items() if v < MIN_CLASS_SIZE}
-    if report.rare_classes:
-        warnings.append(
-            f"{len(report.rare_classes)} class(es) have fewer than {MIN_CLASS_SIZE} training rows and cannot be scored: "
-            f"{sorted(report.rare_classes)[:5]}"
-        )
     n_labelled_train = int(train.sum())
+    if report.blocking_reason is None and n_labelled_train and _continuous_label(work.loc[train, label_col]):
+        report.blocking_code = "continuous_target"
+        report.class_counts, report.n_classes, report.rare_classes = {}, 0, {}
+        report.blocking_reason = (
+            f"The column {label_col!r} looks like a continuous number (a measurement or amount), not a set of classes. "
+            "DataDoctor audits class labels, so it cannot check a regression target. "
+            "Choose a column with a small set of categories as the label, or run a data-quality scan instead."
+        )
+    if report.rare_classes and report.blocking_reason is None:
+        warnings.append(
+            f"{len(report.rare_classes)} class(es) have fewer than {MIN_CLASS_SIZE} training rows and are excluded from scoring "
+            f"(their rows are kept and marked, not deleted): {sorted(report.rare_classes)[:5]}"
+        )
     if report.blocking_reason is None:
-        if n_labelled_train < MIN_LABELLED_ROWS:
+        usable = [v for v in report.class_counts.values() if v >= MIN_CLASS_SIZE]
+        if report.n_classes < MIN_CLASSES:
+            report.blocking_code = "single_class" if report.n_classes == 1 else "too_few_classes"
+            only = f" ({next(iter(report.class_counts))!r})" if report.n_classes == 1 else ""
+            report.blocking_reason = (
+                f"Not enough data to audit labels: only {report.n_classes} class{only} after cleaning, so there is nothing to "
+                f"compare labels against (at least {MIN_CLASSES} classes are needed). "
+                "Check that you picked the right label column. You can still scan for duplicates."
+            )
+        elif n_labelled_train < MIN_LABELLED_ROWS:
+            report.blocking_code = "too_few_rows"
             report.blocking_reason = (
                 f"Not enough data to audit labels: {n_labelled_train} labelled training row(s) after cleaning "
-                f"(at least {MIN_LABELLED_ROWS} are needed). A hygiene scan is still possible."
+                f"(at least {MIN_LABELLED_ROWS} are needed to audit reliably). Add more labelled rows, or scan for duplicates."
             )
-        elif report.n_classes < MIN_CLASSES:
+        elif len(usable) < MIN_CLASSES:
+            report.blocking_code = "too_few_classes"
             report.blocking_reason = (
-                f"Not enough data to audit labels: only {report.n_classes} class after cleaning "
-                f"(at least {MIN_CLASSES} are needed). A hygiene scan is still possible."
+                f"Not enough data to audit labels: fewer than {MIN_CLASSES} classes have at least {MIN_CLASS_SIZE} training rows, "
+                "so labels cannot be compared. "
+                "Merge or remove the tiny classes, or scan for duplicates."
             )
-        elif report.n_classes - len(report.rare_classes) < MIN_CLASSES:
-            report.blocking_reason = (
-                f"Not enough data to audit labels: fewer than {MIN_CLASSES} classes have at least "
-                f"{MIN_CLASS_SIZE} training rows. A hygiene scan is still possible."
+    if report.blocking_reason is None and usable:
+        smallest = min(usable)
+        folds = max(2, min(5, smallest))
+        if folds < 5:
+            warnings.append(
+                f"The smallest scored class has {smallest} rows, so the out-of-fold probe will use {folds}-fold "
+                "cross-validation instead of 5-fold; scores for that class are noisy."
             )
     report.can_audit_labels = report.blocking_reason is None
     return work.reset_index(drop=True), report
