@@ -517,8 +517,33 @@ class TestBaselines:
             "simifeat_r and deep_knn should rank samples differently"
         )
 
-    def test_simifeat_range_and_no_nan(self):
-        """simifeat_r scores must lie in [0, 1] with no NaN."""
+    def test_simifeat_uses_cosine_ranking_score_not_v2_disagreement(self):
+        """Regression: SimiFeat-R scores cosine-to-label soft labels, unlike V2."""
+        art = _make_artifact(n_train=4, n_test=0, num_classes=2, d=4, seed=11)
+        art.given_labels[:] = np.array([0, 0, 1, 1], dtype=np.int64)
+        indices = np.array(
+            [[1, 2, 3], [0, 2, 3], [3, 0, 1], [2, 0, 1]], dtype=np.int32
+        )
+        similarities = np.array(
+            [[0.9, 0.3, 0.1], [0.9, 0.3, 0.1], [0.9, 0.3, 0.1], [0.9, 0.3, 0.1]],
+            dtype=np.float32,
+        )
+        art.knn_cache["A"] = KNNIndexData(
+            indices=indices,
+            similarities=similarities,
+            valid=np.ones_like(indices, dtype=bool),
+        )
+
+        # Row 0 has weighted class masses [0.9, 0.4]. SimiFeat-R's target
+        # cosine is 0.9 / ||[0.9, 0.4]||, then the detector returns -log(cos).
+        expected = -np.log(0.9 / np.sqrt(0.9**2 + 0.4**2))
+        simifeat = compute_simifeat_scores(art, backbone_key="A", k=3)
+        v2 = compute_v2_scores(art, backbone_key="A", k=3)
+        assert simifeat[0] == pytest.approx(expected, abs=1e-6)
+        assert not np.isclose(simifeat[0], v2[0], atol=1e-4)
+
+    def test_simifeat_nonnegative_and_no_nan(self):
+        """Negative-log cosine SimiFeat-R scores must be finite and nonnegative."""
         art = _make_artifact(n_train=100, n_test=20, num_classes=3, d=16, seed=2)
         t_mask = art.train_mask
         art.knn_cache["A"] = build_knn_index(
@@ -528,8 +553,8 @@ class TestBaselines:
         )
         scores = compute_simifeat_scores(art, backbone_key="A", k=10)
         assert scores.shape == (art.n_train,)
-        assert not np.isnan(scores).any()
-        assert np.all(scores >= 0.0) and np.all(scores <= 1.0 + 1e-6)
+        assert np.isfinite(scores).all()
+        assert np.all(scores >= 0.0)
 
 
 # ===========================================================================

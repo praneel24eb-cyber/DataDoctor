@@ -18,6 +18,18 @@ def record_cache_access(
     counts["hits" if outcome == "hit" else "misses"] += 1
 
 
+def record_cache_duration(
+    cache_stats: Optional[MutableMapping[str, dict[str, int | float]]],
+    backbone: str,
+    field: str,
+    seconds: float,
+) -> None:
+    if cache_stats is None:
+        return
+    counts = cache_stats.setdefault(str(backbone), {"hits": 0, "misses": 0})
+    counts[field] = float(counts.get(field, 0.0)) + float(seconds)
+
+
 def compute_sha1_hash(data: Union[str, bytes, np.ndarray]) -> str:
     """Computes SHA-1 hash for string, bytes, or numpy uint8 image buffer.
     

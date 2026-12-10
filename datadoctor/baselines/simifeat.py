@@ -8,11 +8,13 @@ def compute_simifeat_scores(
     backbone_key: str = "A",
     k: int = 15,
 ) -> np.ndarray:
-    """Zhu et al. (ICML 2022) SimiFeat-R local consensus baseline.
-    
-    Measures local representation disagreement over valid neighbours:
-    S_simifeat(i) = 1.0 - \\frac{\\sum_{j \\in \\mathcal{N}_k(i), \\tilde{y}_j = \\tilde{y}_i} s_{ij}}{\\sum_{j \\in \\mathcal{N}_k(i)} s_{ij}}
-    Higher score = MORE suspicious. Samples with 0 valid neighbours receive 0.5.
+    """Zhu et al. (ICML 2022) SimiFeat-R ranking score.
+
+    Form the similarity-weighted k-NN soft-label vector ``q_i`` and score the
+    cosine between it and the one-hot given label. SimiFeat ranks low cosine
+    as more likely corrupted; returning its negative log makes this API's
+    direction consistent with other detectors (higher = more suspicious).
+    Samples with no valid neighbours receive 0.5.
     """
     t_mask = artifact.train_mask
     train_labels = artifact.given_labels[t_mask]
@@ -37,15 +39,25 @@ def compute_simifeat_scores(
     sims = np.where(valid, np.maximum(knn_data.similarities[:, :k_eff], 1e-6), 0.0)
 
     neighbor_labels = train_labels[safe_idx]
-    agreements = (neighbor_labels == train_labels[:, np.newaxis]).astype(np.float32) * valid
-
-    denom = np.sum(sims, axis=1)
-    has_valid = denom > 0.0
+    weights = sims
+    has_valid = np.sum(valid, axis=1) > 0
     if not np.all(has_valid):
         warnings.warn(f"{int(np.sum(~has_valid))} sample(s) had 0 valid neighbours in simifeat_r; assigning 0.5.", RuntimeWarning)
 
     scores = np.full(n_train, 0.5, dtype=np.float32)
-    agreement_score = np.sum(sims[has_valid] * agreements[has_valid], axis=1) / denom[has_valid]
-    scores[has_valid] = (1.0 - agreement_score).astype(np.float32)
+    # SimiFeat's kNN soft label accumulates cosine similarity by class and is
+    # L2-normalized. Its score for the given label is then the cosine to that
+    # label's one-hot vector. Clamp the target cosine before log for numerical
+    # safety; valid, nonnegative weights guarantee the cosine is in [0, 1].
+    soft_labels = np.zeros((n_train, len(artifact.class_names)), dtype=np.float32)
+    for class_id in range(len(artifact.class_names)):
+        class_mask = (neighbor_labels == class_id) & valid
+        soft_labels[:, class_id] = np.sum(np.where(class_mask, weights, 0.0), axis=1)
+
+    soft_norm = np.linalg.norm(soft_labels, axis=1)
+    usable = has_valid & (soft_norm > 0.0)
+    row_idx = np.arange(n_train)[usable]
+    given_label_cosine = soft_labels[row_idx, train_labels[usable]] / soft_norm[usable]
+    scores[usable] = -np.log(np.maximum(given_label_cosine, 1e-8)).astype(np.float32)
     return scores
 

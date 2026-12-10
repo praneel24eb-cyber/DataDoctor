@@ -1,5 +1,8 @@
 project: datadoctor_benchmark
 random_seeds: [42, 43, 44, 45, 46, 47, 48, 49, 50, 51]
+# For CIFAR datasets, retain all seeds for default detection/routing metrics,
+# but limit k/κ sweeps and budget curves to this smaller subset.
+cifar_sweep_seeds: [42, 43, 44]
 
 datasets:
   ag_news:
