@@ -281,3 +281,24 @@ def test_high_cardinality_and_constant_columns_are_dropped_with_a_note():
     assert feats.numeric_cols == ["x"] and feats.categorical_cols == ["grp"]
     rows = tabular.serialise_rows(df.assign(long=["y" * 500] * n), ["x", "long"])
     assert rows.iloc[0].startswith("x: 0\nlong: ") and len(rows.iloc[0]) < 120
+
+
+def test_quality_scan_endpoint_for_a_file_without_a_label(client):
+    source = FIXTURES / "district_land_metrics.csv"
+    before = hashlib.sha256(source.read_bytes()).hexdigest()
+    ds = _upload(client, "district_land_metrics.csv")["dataset_id"]
+    r = client.post(f"/api/datasets/{ds}/quality-scan")
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert "not label-error detection" in out["disclaimer"]
+    assert out["summary"]["constant_columns"] == ["year"] and out["summary"]["id_columns"] == ["district_id"]
+    assert out["summary"]["sign_anomaly_rows"] == 12 and out["summary"]["duplicates"] == 0
+    assert any(f["id"] == "District_210" and f["column"] == "cropland_area_ha" for f in out["findings"])
+    assert client.get(f"/api/datasets/{ds}/quality-scan").json()["n_rows"] == 500
+    csv = client.get(out["annotated_url"])
+    assert csv.status_code == 200 and "dq_reasons" in csv.text.splitlines()[0]
+    page = client.get(out["report_url"])
+    assert page.status_code == 200 and "not label-error detection" in page.text
+    assert client.get(f"/api/datasets/{ds}/quality-scan/secret.txt").status_code == 404
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == before
+    assert _forbidden_keys(out) == []

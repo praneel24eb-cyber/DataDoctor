@@ -17,6 +17,8 @@ import { useFilters } from '../state/filters'
 
 type BucketRow = { bucket: string; count: number; share: number }
 
+const INPUT_MODE_LABELS = { text: 'Text', tabular: 'Tabular', text_tabular: 'Text + tabular' } as const
+
 export default function Overview() {
   const { ds, summary: s, mode } = useDataset()
   const { filters } = useFilters()
@@ -28,7 +30,10 @@ export default function Overview() {
   const bench = mode === 'benchmark' && s.true_noise_rate !== null && s.true_noise_rate !== undefined
   return (
     <>
-      <PageHeader title="Overview" description="What the audit found in this dataset, in one page." actions={s.llm.mock && s.llm.judged ? <MockLlmBadge /> : null} />
+      <PageHeader title="Overview" description="What the audit found in this dataset, in one page." actions={<>
+        <span className="mr-2 rounded-full bg-subtle px-3 py-1 text-xs font-medium text-ink" data-testid="input-mode">Mode: {INPUT_MODE_LABELS[s.input_mode ?? 'text']}</span>
+        {s.llm.mock && s.llm.judged ? <MockLlmBadge /> : null}
+      </>} />
       <div className="mb-4">
         <FilterBar classNames={s.class_names} />
       </div>

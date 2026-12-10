@@ -56,3 +56,74 @@ describe('Intake: the live-call confirmation', () => {
     expect(document.body.textContent).not.toMatch(/up to\s*[–-]\s*live calls/)
   })
 })
+
+async function renderIntake(opts: { validate?: Record<string, unknown>; suggestion?: Record<string, unknown>; onValidate?: (body: any) => void }) {
+  server.use(
+    http.get('/api/llm/providers', () => HttpResponse.json(providers)),
+    http.post('/api/datasets/upload', async () => {
+      const base = (await import('../mocks/fixtures/dev_synthetic.json')).default.upload as Record<string, any>
+      return HttpResponse.json({ ...base, suggestion: { ...base.suggestion, ...opts.suggestion } })
+    }),
+    http.post('/api/datasets/:id/validate', async ({ request }) => {
+      opts.onValidate?.(await request.json())
+      const base = (await import('../mocks/fixtures/dev_synthetic.json')).default.validate as Record<string, any>
+      return HttpResponse.json({ ...base, ...opts.validate, validation: { ...base.validation, ...(opts.validate?.validation as object) } })
+    }),
+  )
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <Intake />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  await userEvent.upload(screen.getByTestId('file-input'), new File(['a,b\n1,2\n'], 'x.csv', { type: 'text/csv' }))
+  await screen.findByText(/3\. Options/)
+}
+
+describe('Intake: modes, label variants and files that cannot be audited', () => {
+  it('labels the detected mode and hides the text column in tabular mode', async () => {
+    await renderIntake({ suggestion: { mode: 'tabular', text_col: null, feature_cols: ['a', 'b'], excluded_columns: { c: 'constant' } } })
+    expect(await screen.findByTestId('mode-label')).toHaveTextContent('Mode: Tabular')
+    expect(screen.queryByText('Text column')).toBeNull()
+    expect(screen.getByTestId('feature-list')).toHaveTextContent(/Features used: a, b/)
+  })
+
+  it('shows merged label spellings and lets the user undo the merge', async () => {
+    const bodies: any[] = []
+    await renderIntake({
+      onValidate: (b) => bodies.push(b),
+      validate: { validation: { label_variants: [{ canonical: 'Positive', variants: [{ value: 'Positive', count: 5 }, { value: 'positive ', count: 2 }] }], label_variants_merged: true } },
+    })
+    const panel = await screen.findByTestId('label-variants')
+    expect(panel).toHaveTextContent('Positive')
+    expect(panel).toHaveTextContent('"positive " (2)')
+    await userEvent.click(screen.getByRole('checkbox', { name: /Treat these spellings as one label/ }))
+    await waitFor(() => expect(bodies.some((b) => b.mapping.merge_label_variants === false)).toBe(true))
+  })
+
+  it('explains a file with no label and offers a data-quality scan that says it is not label-error detection', async () => {
+    server.use(
+      http.post('/api/datasets/:id/quality-scan', () =>
+        HttpResponse.json({
+          dataset_id: 'd', file_name: 'x.csv', n_rows: 500, n_columns: 5, n_findings: 1, notes: [],
+          disclaimer: 'This is a data-quality scan, not label-error detection.',
+          profile: [{ column: 'year', type: 'constant', flags: ['constant'], missing_pct: 0, unique: 1 }],
+          findings: [{ row: 210, id: 'District_210', check: 'outlier', reason: 'cropland_area_ha = 43.78 is 3.9 robust SDs above the median 24.6.' }],
+          summary: { rows_flagged: 1, duplicates: 0, near_duplicates: 0, outlier_rows: 1, multivariate_outlier_rows: 0, sign_anomaly_rows: 0, range_anomaly_rows: 0, constant_columns: ['year'], id_columns: ['district_id'] },
+          annotated_url: '/a.csv', report_url: '/r.html',
+        }),
+      ),
+    )
+    await renderIntake({
+      validate: { can_audit: false, blocking_reason: 'No label column was found, so labels cannot be audited.', validation: { blocking_code: 'no_label', quality_scan_available: true } },
+    })
+    expect(await screen.findByText(/No label column was found/)).toBeInTheDocument()
+    await userEvent.click(await screen.findByTestId('quality-scan-button'))
+    const result = await screen.findByTestId('quality-result')
+    expect(result).toHaveTextContent(/not label-error detection/i)
+    expect(result).toHaveTextContent('District_210')
+    expect(result).toHaveTextContent(/Constant columns.*year/)
+  })
+})

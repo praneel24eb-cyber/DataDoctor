@@ -19,7 +19,7 @@ from datadoctor import service
 from datadoctor.api.core import CodedHTTPException, json_safe, paginate
 from datadoctor.api.jobs import TERMINAL
 from datadoctor.api.models import (
-    AuditIn, ColumnInfo, JobOut, LivePlanOut, LiveRunIn, LLMPreRun, MappingIn, Page, Preview, SettingsIn, UploadOut,
+    AuditIn, ColumnInfo, JobOut, LivePlanOut, LiveRunIn, LLMPreRun, MappingIn, Page, Preview, QualityScanOut, SettingsIn, UploadOut,
     ValidateIn, ValidateOut,
 )
 from datadoctor.api.routers import get_ctx
@@ -193,6 +193,53 @@ def validate(dataset_id: str, body: ValidateIn, request: Request) -> ValidateOut
     return ValidateOut(dataset_id=dataset_id, mapping=json_safe(mapping.__dict__), validation=vd, can_audit=bool(report.can_audit_labels),
                        blocking_reason=report.blocking_reason, hygiene_only_available=bool(report.hygiene_only_available),
                        plan=plan, llm=llm, run_id=run_id, existing_run=existing, class_balance=balance)
+
+
+def _quality_dir(request: Request, dataset_id: str) -> Path:
+    _upload_path(request, dataset_id)  # 404 for an unknown upload
+    return _uploads(request) / dataset_id / "quality"
+
+
+def _quality_out(dataset_id: str, out_dir: Path) -> QualityScanOut:
+    data = json.loads((out_dir / "quality.json").read_text(encoding="utf-8"))
+    base = f"/api/datasets/{dataset_id}/quality-scan"
+    return QualityScanOut(dataset_id=dataset_id, annotated_url=f"{base}/annotated.csv", report_url=f"{base}/report.html",
+                          **{k: data[k] for k in ("file_name", "n_rows", "n_columns", "profile", "findings", "n_findings", "summary", "notes", "disclaimer")})
+
+
+@router.post("/datasets/{dataset_id}/quality-scan", response_model=QualityScanOut)
+def quality_scan(dataset_id: str, request: Request, header: Optional[bool] = None) -> QualityScanOut:
+    """Profile the columns and flag duplicates, outliers and sign/range anomalies. Works without a label column.
+    This is a data-quality scan, not label-error detection; the uploaded file is never changed."""
+    from datadoctor import quality
+
+    insp = _inspect(request, dataset_id, header)
+    out_dir = _quality_dir(request, dataset_id)
+    try:
+        quality.scan_file(insp.path, out_dir, inspection=insp)
+    except service.AuditError as exc:
+        raise HTTPException(422, str(exc))
+    return _quality_out(dataset_id, out_dir)
+
+
+@router.get("/datasets/{dataset_id}/quality-scan", response_model=QualityScanOut)
+def get_quality_scan(dataset_id: str, request: Request) -> QualityScanOut:
+    out_dir = _quality_dir(request, dataset_id)
+    if not (out_dir / "quality.json").exists():
+        raise HTTPException(404, "No data-quality scan has been run for this file yet.")
+    return _quality_out(dataset_id, out_dir)
+
+
+@router.get("/datasets/{dataset_id}/quality-scan/{name}")
+def quality_scan_file(dataset_id: str, name: str, request: Request):
+    from fastapi.responses import FileResponse
+
+    files = {"annotated.csv": "text/csv", "report.html": "text/html"}
+    out_dir = _quality_dir(request, dataset_id)
+    if name not in files or not (out_dir / name).exists():
+        raise HTTPException(404, "Unknown file. Run the data-quality scan first.")
+    return FileResponse(out_dir / name, media_type=files[name],
+                        filename=name if name.endswith(".csv") else None)
 
 
 @router.post("/audits", response_model=JobOut)

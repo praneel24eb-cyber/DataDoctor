@@ -490,6 +490,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/datasets/{dataset_id}/quality-scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Quality Scan */
+        get: operations["get_quality_scan_api_datasets__dataset_id__quality_scan_get"];
+        put?: never;
+        /**
+         * Quality Scan
+         * @description Profile the columns and flag duplicates, outliers and sign/range anomalies. Works without a label column.
+         *     This is a data-quality scan, not label-error detection; the uploaded file is never changed.
+         */
+        post: operations["quality_scan_api_datasets__dataset_id__quality_scan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/datasets/{dataset_id}/quality-scan/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Quality Scan File */
+        get: operations["quality_scan_file_api_datasets__dataset_id__quality_scan__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/datasets/{dataset_id}/validate": {
         parameters: {
             query?: never;
@@ -1109,7 +1148,11 @@ export interface components {
              * @default false
              */
             hygiene_only: boolean;
-            /** @default {} */
+            /**
+             * @default {
+             *       "merge_label_variants": true
+             *     }
+             */
             mapping: components["schemas"]["MappingIn"];
             /**
              * @default {
@@ -1714,10 +1757,19 @@ export interface components {
         };
         /** MappingIn */
         MappingIn: {
+            /** Feature Cols */
+            feature_cols?: string[] | null;
             /** Id Col */
             id_col?: string | null;
             /** Label Col */
             label_col?: string | null;
+            /**
+             * Merge Label Variants
+             * @default true
+             */
+            merge_label_variants: boolean;
+            /** Mode */
+            mode?: ("text" | "tabular" | "text_tabular") | null;
             /** Split Col */
             split_col?: string | null;
             /** Text Col */
@@ -1818,6 +1870,45 @@ export interface components {
             provider: string;
             /** Reason */
             reason: string;
+        };
+        /**
+         * QualityScanOut
+         * @description A data-quality scan (not label-error detection) of an uploaded file.
+         */
+        QualityScanOut: {
+            /** Annotated Url */
+            annotated_url: string;
+            /** Dataset Id */
+            dataset_id: string;
+            /** Disclaimer */
+            disclaimer: string;
+            /** File Name */
+            file_name: string;
+            /** Findings */
+            findings: {
+                [key: string]: unknown;
+            }[];
+            /** N Columns */
+            n_columns: number;
+            /** N Findings */
+            n_findings: number;
+            /** N Rows */
+            n_rows: number;
+            /**
+             * Notes
+             * @default []
+             */
+            notes: string[];
+            /** Profile */
+            profile: {
+                [key: string]: unknown;
+            }[];
+            /** Report Url */
+            report_url: string;
+            /** Summary */
+            summary: {
+                [key: string]: unknown;
+            };
         };
         /** QueueItem */
         QueueItem: {
@@ -2159,6 +2250,12 @@ export interface components {
             injected_noise?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Input Mode
+             * @default text
+             * @enum {string}
+             */
+            input_mode: "text" | "tabular" | "text_tabular";
             /** Insights */
             insights: string[];
             /** Kind */
@@ -2199,6 +2296,10 @@ export interface components {
             rare_classes: {
                 [key: string]: number;
             };
+            /** Representation */
+            representation?: {
+                [key: string]: unknown;
+            } | null;
             /** Review */
             review: {
                 [key: string]: number;
@@ -2268,7 +2369,11 @@ export interface components {
         ValidateIn: {
             /** Header */
             header?: boolean | null;
-            /** @default {} */
+            /**
+             * @default {
+             *       "merge_label_variants": true
+             *     }
+             */
             mapping: components["schemas"]["MappingIn"];
             /**
              * @default {
@@ -3242,6 +3347,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UploadOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_quality_scan_api_datasets__dataset_id__quality_scan_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QualityScanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    quality_scan_api_datasets__dataset_id__quality_scan_post: {
+        parameters: {
+            query?: {
+                header?: boolean | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QualityScanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    quality_scan_file_api_datasets__dataset_id__quality_scan__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

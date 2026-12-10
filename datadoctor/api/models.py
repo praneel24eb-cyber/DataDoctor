@@ -130,6 +130,23 @@ class MappingIn(BaseModel):
     merge_label_variants: bool = True
 
 
+class QualityScanOut(BaseModel):
+    """A data-quality scan (not label-error detection) of an uploaded file."""
+
+    dataset_id: str
+    file_name: str
+    n_rows: int
+    n_columns: int
+    profile: List[Dict[str, Any]]
+    findings: List[Dict[str, Any]]
+    n_findings: int
+    summary: Dict[str, Any]
+    notes: List[str] = []
+    disclaimer: str
+    annotated_url: str
+    report_url: str
+
+
 class SettingsIn(BaseModel):
     mode: Mode = "real-use"
     profile: Literal["english", "multilingual"] = "english"

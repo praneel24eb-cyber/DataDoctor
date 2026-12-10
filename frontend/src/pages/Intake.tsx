@@ -2,8 +2,8 @@ import { CheckCircle2, FileUp, TriangleAlert, XCircle } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { S } from '../api/client'
-import { errorMessage } from '../api/client'
-import { useCancelJob, useJob, useProviders, useStartAudit, useUpload, useValidate } from '../api/hooks'
+import { downloadUrl, errorMessage } from '../api/client'
+import { useCancelJob, useJob, useProviders, useQualityScan, useStartAudit, useUpload, useValidate } from '../api/hooks'
 import { Callout } from '../components/Banners'
 import { Button } from '../components/Button'
 import { Card, SectionTitle } from '../components/Card'
@@ -17,6 +17,8 @@ const ACCEPT = '.csv,.tsv,.txt,.json,.jsonl,.xlsx,.parquet,.zip'
 const FORMAT_HINT = 'CSV, TSV, JSON or JSON Lines, Excel (.xlsx), Parquet, fastText or tab-separated .txt, or a .zip of folders named by label. Up to 1 GB.'
 const select = 'mt-1 block w-full rounded-button border border-line-strong bg-white px-2.5 py-1.5 text-[13px] text-ink'
 const NONE = ''
+type InputMode = 'text' | 'tabular' | 'text_tabular'
+export const MODE_LABELS: Record<InputMode, string> = { text: 'Text', tabular: 'Tabular', text_tabular: 'Text + tabular' }
 
 function ColumnSelect({ label, value, onChange, columns, optional, help }: { label: string; value: string; onChange: (v: string) => void; columns: string[]; optional?: boolean; help?: string }) {
   return (
@@ -107,6 +109,9 @@ export default function Intake() {
   const [header, setHeader] = useState<'auto' | 'yes' | 'no'>('auto')
   const [mapping, setMapping] = useState({ text_col: NONE, label_col: NONE, split_col: NONE, id_col: NONE, true_label_col: NONE })
   const [join, setJoin] = useState(false)
+  const [mode, setMode] = useState<InputMode>('text')
+  const [mergeVariants, setMergeVariants] = useState(true)
+  const quality = useQualityScan()
   const [settings, setSettings] = useState<S['SettingsIn']>({ mode: 'real-use', profile: 'english', llm_provider: 'mock', degraded_reference_policy: 'noref', budget_cap_fraction: 0.02, quick: false })
   const [confirmLive, setConfirmLive] = useState(false)
   const up = upload.data
@@ -116,6 +121,9 @@ export default function Intake() {
     if (!file) return
     setMapping({ text_col: NONE, label_col: NONE, split_col: NONE, id_col: NONE, true_label_col: NONE })
     setJoin(false)
+    setMode('text')
+    setMergeVariants(true)
+    quality.reset()
     validate.reset()
     upload.mutate(
       { file, header: hdr },
@@ -123,6 +131,7 @@ export default function Intake() {
         onSuccess: (u) => {
           const s = u.suggestion as Record<string, any>
           setMapping({ text_col: s.text_col ?? NONE, label_col: s.label_col ?? NONE, split_col: s.split_col ?? NONE, id_col: s.id_col ?? NONE, true_label_col: NONE })
+          setMode(s.mode === 'tabular' ? 'tabular' : 'text')
         },
       },
     )
@@ -137,13 +146,15 @@ export default function Intake() {
       id_col: mapping.id_col || null,
       true_label_col: settings.mode === 'benchmark' ? mapping.true_label_col || null : null,
       text_join: join && sug.text_join ? sug.text_join : null,
+      mode,
+      merge_label_variants: mergeVariants,
     }
     return { mapping: m, settings: { ...settings, mode: mapping.true_label_col && settings.mode === 'benchmark' ? 'benchmark' : settings.mode }, header: header === 'auto' ? null : header === 'yes' }
-  }, [mapping, settings, join, header, up])
+  }, [mapping, settings, join, header, up, mode, mergeVariants])
 
   // Validate whenever the mapping or settings change (debounced), so the report is always current.
   useEffect(() => {
-    if (!up || !(mapping.text_col || join)) return
+    if (!up) return
     const t = setTimeout(() => validate.mutate({ id: up.dataset_id, body }), 250)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -223,8 +234,19 @@ export default function Intake() {
                   </select>
                 </label>
               ) : null}
+              <div className="mb-4 flex flex-wrap items-end gap-4">
+                <label className="block max-w-xs text-xs text-muted">
+                  How to read the rows
+                  <select className={select} value={mode} aria-label="Input mode" data-testid="mode-select" onChange={(e) => setMode(e.target.value as InputMode)}>
+                    <option value="text">Text (a text column and a label)</option>
+                    <option value="tabular" disabled={!(sug.feature_cols?.length)}>Tabular (feature columns and a label)</option>
+                    <option value="text_tabular" disabled={!(sug.feature_cols?.length)}>Text + tabular (text with extra feature columns)</option>
+                  </select>
+                </label>
+                <span className="rounded-full bg-subtle px-3 py-1 text-xs font-medium text-ink" data-testid="mode-label">Mode: {MODE_LABELS[mode]}</span>
+              </div>
               <div className="grid gap-4 md:grid-cols-3">
-                <ColumnSelect label="Text column" value={mapping.text_col} onChange={(x) => setMapping({ ...mapping, text_col: x })} columns={columns} help={sug.reasons?.text_col} />
+                {mode !== 'tabular' ? <ColumnSelect label="Text column" value={mapping.text_col} onChange={(x) => setMapping({ ...mapping, text_col: x })} columns={columns} help={sug.reasons?.text_col} /> : null}
                 <ColumnSelect label="Label column" value={mapping.label_col} onChange={(x) => setMapping({ ...mapping, label_col: x })} columns={columns} optional help={sug.reasons?.label_col ?? 'Without labels only a hygiene scan is possible.'} />
                 <ColumnSelect label="Split column (optional)" value={mapping.split_col} onChange={(x) => setMapping({ ...mapping, split_col: x })} columns={columns} optional help="Marks rows as train or test." />
                 <ColumnSelect label="Id column (optional)" value={mapping.id_col} onChange={(x) => setMapping({ ...mapping, id_col: x })} columns={columns} optional />
@@ -232,6 +254,15 @@ export default function Intake() {
                   <ColumnSelect label="True-label column (benchmark only)" value={mapping.true_label_col} onChange={(x) => { setMapping({ ...mapping, true_label_col: x }); setSettings({ ...settings, mode: x ? 'benchmark' : 'real-use' }) }} columns={columns} optional help="Only if you know the clean labels. Turns on Benchmark mode." />
                 ) : null}
               </div>
+              {mode !== 'text' && sug.feature_cols?.length ? (
+                <div className="mt-4 text-[13px]" data-testid="feature-list">
+                  <p>Features used: {(v?.validation as any)?.feature_cols?.length ? (v!.validation as any).feature_cols.join(', ') : (sug.feature_cols as string[]).join(', ')}.</p>
+                  {Object.keys(sug.excluded_columns ?? {}).length ? (
+                    <p className="mt-1 text-muted">Left out: {Object.entries(sug.excluded_columns as Record<string, string>).map(([c, why]) => `${c} (${why})`).join('; ')}.</p>
+                  ) : null}
+                  {((v?.validation as any)?.feature_notes as string[] | undefined)?.map((n) => <p key={n} className="mt-1 text-muted">{n}</p>)}
+                </div>
+              ) : null}
               {sug.text_join ? (
                 <label className="mt-4 flex items-start gap-2 text-sm">
                   <input type="checkbox" className="mt-1 accent-[#0B2A5B]" checked={join} onChange={(e) => setJoin(e.target.checked)} />
@@ -307,16 +338,23 @@ export default function Intake() {
               <SectionTitle>4. Check and run</SectionTitle>
               {validate.isPending && !v ? <p className="text-sm text-muted">Checking the file…</p> : null}
               {validate.isError ? <Callout tone="error" title="Cannot check this file">{errorMessage(validate.error)}</Callout> : null}
-              {v ? <ValidationReport v={v} onQuick={(q) => setSettings({ ...settings, quick: q })} quick={!!settings.quick} /> : null}
+              {v ? <ValidationReport v={v} onQuick={(q) => setSettings({ ...settings, quick: q })} quick={!!settings.quick} mergeVariants={mergeVariants} onMerge={setMergeVariants} /> : null}
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 <Button variant="primary" disabled={!canRun} onClick={() => run(false)}>Run audit</Button>
                 {v && !v.can_audit && v.hygiene_only_available ? (
                   <Button variant="secondary" onClick={() => run(true)} disabled={start.isPending}>Scan for duplicates only</Button>
                 ) : null}
+                {v && !v.can_audit && (v.validation as any).quality_scan_available ? (
+                  <Button variant="secondary" onClick={() => up && quality.mutate(up.dataset_id)} disabled={quality.isPending} data-testid="quality-scan-button">
+                    {quality.isPending ? 'Scanning…' : 'Run a data-quality scan'}
+                  </Button>
+                ) : null}
                 {v?.existing_run ? <span className="text-[13px] text-muted">An identical audit already exists; running it again reuses it.</span> : null}
               </div>
               {start.isError ? <div className="mt-3"><Callout tone="error">{errorMessage(start.error)}</Callout></div> : null}
+              {quality.isError ? <div className="mt-3"><Callout tone="error" title="The scan could not run">{errorMessage(quality.error)}</Callout></div> : null}
             </Card>
+            {quality.data ? <QualityScanResult q={quality.data} /> : null}
           </>
         ) : null}
       </div>
@@ -324,7 +362,7 @@ export default function Intake() {
   )
 }
 
-function ValidationReport({ v, quick, onQuick }: { v: S['ValidateOut']; quick: boolean; onQuick: (q: boolean) => void }) {
+function ValidationReport({ v, quick, onQuick, mergeVariants, onMerge }: { v: S['ValidateOut']; quick: boolean; onQuick: (q: boolean) => void; mergeVariants: boolean; onMerge: (m: boolean) => void }) {
   const val = v.validation as Record<string, any>
   const plan = v.plan as Record<string, any> | null
   const names = v.class_balance.map((c) => String(c.label))
@@ -345,6 +383,22 @@ function ValidationReport({ v, quick, onQuick }: { v: S['ValidateOut']; quick: b
       {issues.map((w) => (
         <div key={w} className="flex items-start gap-2 rounded-button border border-[#EBD3AE] bg-[#FBF3E6] p-3 text-sm"><TriangleAlert size={16} className="mt-0.5 text-human-text" aria-hidden="true" /> {w}</div>
       ))}
+      {(val.label_variants ?? []).length ? (
+        <div className="rounded-button border border-line bg-subtle p-3 text-sm" data-testid="label-variants">
+          <p className="font-medium">Some labels differ only by capital letters or spaces</p>
+          <ul className="mt-1 text-[13px]">
+            {(val.label_variants as { canonical: string; variants: { value: string; count: number }[] }[]).map((g) => (
+              <li key={g.canonical}>
+                <span className="font-medium">{g.canonical}</span> ← {g.variants.map((x) => `"${x.value}" (${fmtInt(x.count)})`).join(', ')}
+              </li>
+            ))}
+          </ul>
+          <label className="mt-2 flex items-start gap-2">
+            <input type="checkbox" className="mt-1 accent-[#0B2A5B]" checked={mergeVariants} onChange={(e) => onMerge(e.target.checked)} />
+            <span>Treat these spellings as one label (untick to keep them separate).</span>
+          </label>
+        </div>
+      ) : null}
       {val.suggest_multilingual || val.language?.suggest_multilingual ? <Callout tone="info">Much of the text does not look English. Choose "Other languages" in the options above for better results.</Callout> : null}
       {Object.keys(val.rare_classes ?? {}).length ? <Callout tone="warn" title="Very small classes">{Object.entries(val.rare_classes).map(([k, n]) => `${k} (${n} rows)`).join(', ')} are too small to score; their rows stay unscored.</Callout> : null}
       {v.class_balance.length ? (
@@ -372,6 +426,60 @@ function ValidationReport({ v, quick, onQuick }: { v: S['ValidateOut']; quick: b
       ) : null}
       {v.llm ? <p className="text-[13px] text-muted">{v.llm.message}</p> : null}
       {!v.can_audit ? <XCircle className="hidden" /> : null}
+    </div>
+  )
+}
+
+function QualityScanResult({ q }: { q: S['QualityScanOut'] }) {
+  const sm = q.summary as Record<string, any>
+  return (
+    <div data-testid="quality-result">
+    <Card className="mb-6">
+      <SectionTitle>Data-quality scan</SectionTitle>
+      <Callout tone="info" title="This is not label-error detection">{q.disclaimer}</Callout>
+      <ul className="mt-3 text-sm">
+        <li>{fmtInt(sm.rows_flagged)} of {fmtInt(q.n_rows)} rows flagged.</li>
+        <li>{fmtInt(sm.duplicates)} exact duplicates, {fmtInt(sm.near_duplicates)} near-duplicates.</li>
+        <li>{fmtInt(sm.outlier_rows)} outlier rows, {fmtInt(sm.multivariate_outlier_rows)} unusual combinations, {fmtInt(sm.sign_anomaly_rows)} sign anomalies, {fmtInt(sm.range_anomaly_rows)} range anomalies.</li>
+        {(sm.constant_columns as string[]).length ? <li>Constant columns (no information): {(sm.constant_columns as string[]).join(', ')}.</li> : null}
+        {(sm.id_columns as string[]).length ? <li>ID columns (left out of the checks): {(sm.id_columns as string[]).join(', ')}.</li> : null}
+      </ul>
+      <div className="mt-4 overflow-auto rounded-button border border-line">
+        <table className="w-full text-left text-[13px]">
+          <caption className="sr-only">Column profile</caption>
+          <thead className="bg-subtle"><tr>{['Column', 'Type', 'Missing', 'Unique', 'Flags'].map((h) => <th key={h} scope="col" className="border-b border-line px-3 py-1.5 font-medium text-muted">{h}</th>)}</tr></thead>
+          <tbody>
+            {q.profile.map((p) => (
+              <tr key={String(p.column)} className="border-b border-line last:border-b-0">
+                <td className="px-3 py-1.5">{String(p.column)}</td><td className="px-3 py-1.5">{String(p.type)}</td>
+                <td className="px-3 py-1.5 tabular">{String(p.missing_pct)}%</td><td className="px-3 py-1.5 tabular">{fmtInt(Number(p.unique))}</td>
+                <td className="px-3 py-1.5">{(p.flags as string[]).join(', ') || '-'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-4 overflow-auto rounded-button border border-line">
+        <table className="w-full text-left text-[13px]" data-testid="quality-findings">
+          <caption className="sr-only">Flagged rows</caption>
+          <thead className="bg-subtle"><tr>{['Row', 'Id', 'Check', 'Why'].map((h) => <th key={h} scope="col" className="border-b border-line px-3 py-1.5 font-medium text-muted">{h}</th>)}</tr></thead>
+          <tbody>
+            {q.findings.slice(0, 50).map((f, i) => (
+              <tr key={i} className="border-b border-line last:border-b-0">
+                <td className="px-3 py-1.5 tabular">{String(f.row)}</td><td className="px-3 py-1.5">{String(f.id)}</td>
+                <td className="px-3 py-1.5">{String(f.check).replace(/_/g, ' ')}</td><td className="px-3 py-1.5">{String(f.reason)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {q.n_findings > 50 ? <p className="mt-2 text-[13px] text-muted">Showing 50 of {fmtInt(q.n_findings)} findings; the annotated file has all of them.</p> : null}
+      <div className="mt-4 flex flex-wrap gap-3">
+        <a href={downloadUrl(q.annotated_url)} download><Button variant="secondary">Download annotated CSV</Button></a>
+        <a href={downloadUrl(q.report_url)} target="_blank" rel="noreferrer"><Button variant="secondary">Open the HTML report</Button></a>
+      </div>
+      <p className="mt-2 text-[13px] text-muted">Your original file is not changed; the annotated copy adds one dq_ column per check and the reasons.</p>
+    </Card>
     </div>
   )
 }

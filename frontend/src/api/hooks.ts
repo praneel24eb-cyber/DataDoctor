@@ -191,6 +191,12 @@ export function useValidate() {
   })
 }
 
+export function useQualityScan() {
+  return useMutation({
+    mutationFn: (id: string) => request<S['QualityScanOut']>(`/api/datasets/${enc(id)}/quality-scan`, { method: 'POST' }),
+  })
+}
+
 export function useStartAudit() {
   return useMutation({
     mutationFn: (body: S['AuditIn']) => request<S['JobOut']>('/api/audits', { method: 'POST', body }),

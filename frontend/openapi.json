@@ -72,7 +72,9 @@
           },
           "mapping": {
             "$ref": "#/components/schemas/MappingIn",
-            "default": {}
+            "default": {
+              "merge_label_variants": true
+            }
           },
           "settings": {
             "$ref": "#/components/schemas/SettingsIn",
@@ -1786,6 +1788,20 @@
       },
       "MappingIn": {
         "properties": {
+          "feature_cols": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feature Cols"
+          },
           "id_col": {
             "anyOf": [
               {
@@ -1807,6 +1823,27 @@
               }
             ],
             "title": "Label Col"
+          },
+          "merge_label_variants": {
+            "default": true,
+            "title": "Merge Label Variants",
+            "type": "boolean"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "text",
+                  "tabular",
+                  "text_tabular"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
           },
           "split_col": {
             "anyOf": [
@@ -2138,6 +2175,87 @@
           "reason"
         ],
         "title": "ProviderStatus",
+        "type": "object"
+      },
+      "QualityScanOut": {
+        "description": "A data-quality scan (not label-error detection) of an uploaded file.",
+        "properties": {
+          "annotated_url": {
+            "title": "Annotated Url",
+            "type": "string"
+          },
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "disclaimer": {
+            "title": "Disclaimer",
+            "type": "string"
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "n_columns": {
+            "title": "N Columns",
+            "type": "integer"
+          },
+          "n_findings": {
+            "title": "N Findings",
+            "type": "integer"
+          },
+          "n_rows": {
+            "title": "N Rows",
+            "type": "integer"
+          },
+          "notes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "profile": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Profile",
+            "type": "array"
+          },
+          "report_url": {
+            "title": "Report Url",
+            "type": "string"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "title": "Summary",
+            "type": "object"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "file_name",
+          "n_rows",
+          "n_columns",
+          "profile",
+          "findings",
+          "n_findings",
+          "summary",
+          "disclaimer",
+          "annotated_url",
+          "report_url"
+        ],
+        "title": "QualityScanOut",
         "type": "object"
       },
       "QueueItem": {
@@ -3250,6 +3368,16 @@
             ],
             "title": "Injected Noise"
           },
+          "input_mode": {
+            "default": "text",
+            "enum": [
+              "text",
+              "tabular",
+              "text_tabular"
+            ],
+            "title": "Input Mode",
+            "type": "string"
+          },
           "insights": {
             "items": {
               "type": "string"
@@ -3332,6 +3460,18 @@
             },
             "title": "Rare Classes",
             "type": "object"
+          },
+          "representation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Representation"
           },
           "review": {
             "additionalProperties": {
@@ -3546,7 +3686,9 @@
           },
           "mapping": {
             "$ref": "#/components/schemas/MappingIn",
-            "default": {}
+            "default": {
+              "merge_label_variants": true
+            }
           },
           "settings": {
             "$ref": "#/components/schemas/SettingsIn",
@@ -5491,6 +5633,154 @@
           }
         },
         "summary": "Get Upload",
+        "tags": [
+          "intake"
+        ]
+      }
+    },
+    "/api/datasets/{dataset_id}/quality-scan": {
+      "get": {
+        "operationId": "get_quality_scan_api_datasets__dataset_id__quality_scan_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityScanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Quality Scan",
+        "tags": [
+          "intake"
+        ]
+      },
+      "post": {
+        "description": "Profile the columns and flag duplicates, outliers and sign/range anomalies. Works without a label column.\nThis is a data-quality scan, not label-error detection; the uploaded file is never changed.",
+        "operationId": "quality_scan_api_datasets__dataset_id__quality_scan_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Header"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityScanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Quality Scan",
+        "tags": [
+          "intake"
+        ]
+      }
+    },
+    "/api/datasets/{dataset_id}/quality-scan/{name}": {
+      "get": {
+        "operationId": "quality_scan_file_api_datasets__dataset_id__quality_scan__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Quality Scan File",
         "tags": [
           "intake"
         ]
