@@ -84,6 +84,7 @@ STAGES = (
     "routing",
     "llm",
     "neighbours_coords",
+    "budget",
     "write",
     "report",
 )
@@ -754,9 +755,85 @@ def _scores_frame(artifact: DatasetArtifact, view: ScoringView, settings: AuditS
     df["suggested_label_name"] = [names[int(v)] if pd.notna(v) else "" for v in df["suggested_label"]]
     df["suggestion_source"] = _per_row(suggestion_source, "", object)
     df["suggestion_confidence"] = _per_row(suggestion_conf, np.nan, np.float64)
+    # Out-of-fold probability of the given label: 1 - p is the estimated chance the label is wrong (Real-Use estimates).
+    df["p_given_label"] = _per_row(probs[np.arange(n), np.asarray(sc.given_labels, dtype=np.int64)], np.nan, np.float64)
     for col in ("route_bucket", "llm_rationale", "llm_source", "suggestion_source", "text", "split", "given_label_name", "suggested_label_name"):
         df[col] = df[col].astype(str)
     return df
+
+
+BUDGET_FRACTIONS = (0.0, 0.01, 0.02, 0.05, 0.10, 0.15, 0.20)
+HOLDOUT_FRACTION = 0.2  # DD9: internal holdout when the file has no test split
+
+
+def fix_and_retrain_curve(scores: pd.DataFrame, embeddings_a: np.ndarray, *, seed: int = 42,
+                          fractions: Sequence[float] = BUDGET_FRACTIONS) -> Dict[str, Any]:
+    """Accuracy of a linear probe retrained after fixing the top-f most suspicious training labels.
+
+    Precomputed at audit time (the API never trains models). Rows are ranked by
+    fused score. "accept_suggestions" replaces the reviewed labels with DataDoctor's
+    suggestion; in Benchmark mode "oracle_fix" replaces them with the true label.
+    Evaluation uses the test split when there is one; otherwise (DD9) a stratified
+    holdout of the given labels, which may itself contain errors.
+    """
+    from sklearn.model_selection import train_test_split
+
+    from datadoctor.evaluation.budget_curve import _fit_and_eval_linear_classifier
+
+    x = np.asarray(embeddings_a, dtype=np.float32)
+    given = scores["given_label"].to_numpy(dtype=np.int64)
+    has_truth = "true_label" in scores.columns
+    truth = scores["true_label"].to_numpy(dtype=np.int64) if has_truth else None
+    scored = np.flatnonzero(scores["scored"].to_numpy(dtype=bool))
+    test = np.flatnonzero((scores["split"] == "test").to_numpy())
+    n_classes = int(max(given.max(initial=0), truth.max(initial=0) if has_truth else 0) + 1)
+    if len(test):
+        train_idx, eval_idx, evaluation = scored, test, "test_split"
+    else:
+        counts = np.bincount(given[scored], minlength=n_classes)
+        stratify = given[scored] if counts[counts > 0].min(initial=0) >= 2 else None
+        n_hold = max(1, int(round(HOLDOUT_FRACTION * len(scored))))
+        if len(scored) - n_hold < 2:
+            return {"available": False, "reason": "Too few scored rows to hold any out for the retrain check."}
+        train_idx, eval_idx = train_test_split(scored, test_size=n_hold, random_state=seed, stratify=stratify)
+        evaluation = "holdout_from_your_labels"
+    y_eval = truth[eval_idx] if has_truth else given[eval_idx]
+    order = train_idx[np.argsort(-scores["fused_score"].to_numpy()[train_idx], kind="mergesort")]
+    suggested = scores["suggested_label"].to_numpy(dtype=np.float64, na_value=np.nan)
+
+    def _accuracy(labels: np.ndarray) -> float:
+        return float(_fit_and_eval_linear_classifier(x[train_idx], labels[train_idx], x[eval_idx], y_eval, n_classes))
+
+    curves: Dict[str, List[Dict[str, float]]] = {"accept_suggestions": []}
+    if has_truth:
+        curves["oracle_fix"] = []
+    for fraction in fractions:
+        k = int(np.floor(float(fraction) * len(train_idx)))
+        reviewed = order[:k]
+        fixed = given.copy()
+        sug = suggested[reviewed]
+        ok = ~np.isnan(sug)
+        fixed[reviewed[ok]] = sug[ok].astype(np.int64)
+        curves["accept_suggestions"].append({"fraction": float(fraction), "k": k, "accuracy": _accuracy(fixed)})
+        if has_truth:
+            oracle = given.copy()
+            oracle[reviewed] = truth[reviewed]
+            curves["oracle_fix"].append({"fraction": float(fraction), "k": k, "accuracy": _accuracy(oracle)})
+    wording = (
+        f"Accuracy on the test split ({len(eval_idx)} rows)" if evaluation == "test_split"
+        else f"Accuracy on a holdout from your labels ({len(eval_idx)} rows; it may itself contain errors)"
+    )
+    if has_truth:
+        wording += ", scored against the true labels"
+    return {
+        "available": True,
+        "evaluation": evaluation,
+        "wording": wording,
+        "n_train": int(len(train_idx)),
+        "n_eval": int(len(eval_idx)),
+        "probe": "logistic regression on backbone A embeddings",
+        "curves": curves,
+    }
 
 
 def _neighbours_frame(view: ScoringView) -> pd.DataFrame:
@@ -1176,9 +1253,18 @@ def run_audit_artifact(
             progress, timings, "neighbours_coords", _neighbours_coords, "Saving neighbours and map coordinates"
         )
 
+        scores = _scores_frame(artifact, view, settings, llm_provider)
+        budget_curve = _stage(
+            progress,
+            timings,
+            "budget",
+            lambda: fix_and_retrain_curve(scores, artifact.embeddings["A"], seed=settings.seed),
+            "Measuring the fix-and-retrain curve",
+        )
+
         def _write() -> Dict[str, Any]:
-            scores = _scores_frame(artifact, view, settings, llm_provider)
             scores.to_parquet(staging / "scores.parquet", index=False)
+            _atomic_write_text(staging / "budget_curve.json", json.dumps(budget_curve, indent=2, default=_json_default))
             neighbours.to_parquet(staging / "neighbours.parquet", index=False)
             coords.to_parquet(staging / "coords.parquet", index=False)
             _hygiene_frame(artifact, hygiene_report).to_csv(staging / "hygiene.csv", index=False)
@@ -1775,15 +1861,19 @@ def export_run(run_dir: str | Path, policy: str = "reviewed_only", *, drop_exact
     return files
 
 
-def build_report(run_dir: str | Path) -> Dict[str, Path]:
-    """Write ``exports/report.html`` (self-contained, offline) and ``exports/report.md``."""
+def build_report(run_dir: str | Path, *, hide_ground_truth: bool = False) -> Dict[str, Path]:
+    """Write ``exports/report.html`` (self-contained, offline) and ``exports/report.md``.
+
+    ``hide_ground_truth`` writes ``report_real_use.*`` instead: the same report with
+    every ground-truth figure left out (a Benchmark run viewed in Real-Use mode).
+    """
     from datadoctor.review.report import build_report_files
 
     run_dir = Path(run_dir)
     data = load_run(run_dir)
     decisions = list_decisions(run_dir) if data.scores is not None and (run_dir / "review.sqlite").exists() else []
     return build_report_files(run=data.run, scores=data.scores, hygiene=data.hygiene, decisions=decisions,
-                              exports=run_dir / "exports")
+                              exports=run_dir / "exports", hide_ground_truth=hide_ground_truth)
 
 
 __all__ = [

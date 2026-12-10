@@ -361,6 +361,55 @@ def live_llm(
     console.print(f"[bold green]Run directory: {result.run_dir}[/bold green]")
 
 
+@app.command()
+def serve(
+    run: Optional[str] = typer.Option(None, "--run", help="Open this run directory (runs/<run_id>) as the default dataset."),
+    port: int = typer.Option(8000, help="Port to listen on."),
+    host: str = typer.Option("127.0.0.1", help="Interface to bind (default: this machine only)."),
+    runs_dir: Optional[str] = typer.Option(None, help="Where run directories go (default: runs/ or DATADOCTOR_RUNS_DIR)."),
+    demo_dir: Optional[str] = typer.Option(None, help="Folder of prebuilt demo runs (default: demo/runs)."),
+    reports_dir: Optional[str] = typer.Option(None, help="Benchmark output shown under Research Results (default: reports/full)."),
+    cache_dir: Optional[str] = typer.Option(None, help="Shared embedding cache (default: DATADOCTOR_CACHE_DIR or .cache/embeddings)."),
+    no_browser: bool = typer.Option(False, "--no-browser", help="Do not open a browser window."),
+):
+    """Start the local DataDoctor web app (nothing leaves this machine unless you run a live LLM judge)."""
+    from pathlib import Path
+
+    try:
+        import uvicorn
+
+        from datadoctor.api.app import create_app
+    except ImportError as exc:
+        console.print(f"[bold red]The web app needs the ui extra: pip install -e \".[ui]\" ({exc}).[/bold red]")
+        raise typer.Exit(code=1)
+    from datadoctor import service
+
+    extra, default_ds = None, None
+    if run:
+        run_path = Path(run)
+        if not service.run_is_complete(run_path):
+            console.print(f"[bold red]{run} is not a complete DataDoctor run directory.[/bold red]")
+            raise typer.Exit(code=1)
+        default_ds = run_path.resolve().name
+        extra = {default_ds: run_path.resolve()}
+    application = create_app(
+        runs_dir=Path(runs_dir) if runs_dir else None,
+        demo_dir=Path(demo_dir) if demo_dir else None,
+        reports_dir=Path(reports_dir) if reports_dir else None,
+        cache_dir=Path(cache_dir) if cache_dir else None,
+        extra=extra,
+        default_ds=default_ds,
+    )
+    url = f"http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}/"
+    console.print(f"[bold green]DataDoctor is running at {url}[/bold green] (Ctrl+C to stop)")
+    if not no_browser:
+        import threading
+        import webbrowser
+
+        threading.Timer(1.0, lambda: webbrowser.open(url + (f"d/{default_ds}" if default_ds else ""))).start()
+    uvicorn.run(application, host=host, port=port, log_level="warning")
+
+
 if __name__ == "__main__":
     app()
 

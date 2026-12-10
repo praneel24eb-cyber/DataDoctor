@@ -187,7 +187,10 @@ def build_report_files(
     hygiene: pd.DataFrame,
     decisions: Sequence[Dict[str, Any]],
     exports: Path,
+    hide_ground_truth: bool = False,
 ) -> Dict[str, Path]:
+    """Write report.html / report.md (or report_real_use.* with ``hide_ground_truth``: a Benchmark
+    run viewed in Real-Use mode, with every ground-truth figure left out)."""
     exports = Path(exports)
     exports.mkdir(parents=True, exist_ok=True)
     audit_log_path = exports / "audit_log.json"
@@ -196,14 +199,17 @@ def build_report_files(
     input_info = run.get("input") or {}
     validation = run.get("validation") or {}
     is_audit = scores is not None
-    benchmark = run.get("mode") == "benchmark" and bool(run.get("has_ground_truth")) and is_audit and "true_label_name" in scores
+    benchmark = (not hide_ground_truth and run.get("mode") == "benchmark" and bool(run.get("has_ground_truth"))
+                 and is_audit and "true_label_name" in scores)
+    real_use_view = hide_ground_truth or run.get("mode") == "real-use"
 
     h: List[str] = []  # HTML body parts
     m: List[str] = []  # Markdown parts
     title = f"DataDoctor {'audit' if is_audit else 'hygiene'} report: {input_info.get('file_name') or run.get('dataset_name')}"
     generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     sub = f"Run {run.get('run_id')} · created {str(run.get('created_at', ''))[:19].replace('T', ' ')} · report generated {generated}"
-    mode_note = "Real-Use mode: no ground truth is used; noise figures are estimates." if run.get("mode") == "real-use" else "Benchmark mode: ground-truth labels are known for this data."
+    mode_note = ("Real-Use mode: no ground truth is used; noise figures are estimates." if real_use_view
+                 else "Benchmark mode: ground-truth labels are known for this data.")
     h.append(f"<header><h1>{_esc(title)}</h1><p>{_esc(sub)}</p><p>{_esc(mode_note)}</p></header>")
     m += [f"# {title}", "", sub, "", mode_note, ""]
 
@@ -379,8 +385,10 @@ def build_report_files(
         h.append("</section>")
 
     # --- Output files and settings ---------------------------------------------------
-    names = sorted({p.name for p in exports.iterdir() if p.is_file()} | {"report.html", "report.md"})
-    frows = [(n, _file_size(exports / n) if (exports / n).exists() and n not in ("report.html", "report.md") else "") for n in names]
+    stem = "report_real_use" if hide_ground_truth else "report"
+    own = {f"{stem}.html", f"{stem}.md"}
+    names = sorted({p.name for p in exports.iterdir() if p.is_file() and not p.name.startswith("report_real_use")} | own)
+    frows = [(n, _file_size(exports / n) if (exports / n).exists() and n not in own else "") for n in names]
     h.append("<section><h2>Output files</h2><p class='muted'>In the run's <code>exports/</code> folder.</p>"
              + _html_table([("File", False), ("Size", True)], [[f"<code>{_esc(n)}</code>", _esc(s)] for n, s in frows]))
     m += ["## Output files", "", "In the run's `exports/` folder.", "", _md_table(["File", "Size"], frows), ""]
@@ -408,7 +416,7 @@ def build_report_files(
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"<title>{_esc(title)}</title><style>{CSS}</style></head><body><main>" + "".join(h) + "</main></body></html>"
     )
-    paths = {"report_html": exports / "report.html", "report_md": exports / "report.md"}
+    paths = {"report_html": exports / f"{stem}.html", "report_md": exports / f"{stem}.md"}
     paths["report_html"].write_text(doc, encoding="utf-8")
     paths["report_md"].write_text("\n".join(m).rstrip() + "\n", encoding="utf-8")
     return paths

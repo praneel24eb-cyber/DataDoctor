@@ -164,17 +164,17 @@
 **Design source:** `documentation/DataDoctor_Frontend_Brief.md` (Nikhil's frontend brief). Use its **Part A** (app shell), **Part C** (architecture and stack) and **Part D** (appearance, tokens, things to avoid) as written. Use **Part B** only for the items listed in P6b below. Where this plan and the brief differ, this plan wins. The brief's other [P2]/[P3] items are Phase 2 (§7).
 
 #### P6a — API (`datadoctor/api/`, FastAPI)
-- [ ] The FastAPI app sits on top of `datadoctor/service.py`. Handlers only read and reshape run-directory files; they never recompute models (brief C1). Use one router per page group and pydantic response models for every endpoint.
-- [ ] Endpoints: implement the brief's C4 list. `{ds}` is a `run_id` (a `runs/<run_id>/` or `demo/<name>/` directory). Add these:
+- [x] The FastAPI app sits on top of `datadoctor/service.py`. Handlers only read and reshape run-directory files; they never recompute models (brief C1). Use one router per page group and pydantic response models for every endpoint.
+- [x] Endpoints: implement the brief's C4 list. `{ds}` is a `run_id` (a `runs/<run_id>/` or `demo/<name>/` directory). Add these:
   - `GET /api/{ds}/embedding-map?bucket=&class=&max_points=`: coordinates + label + bucket + fused score. Return a stratified sample above 20,000 points; flagged points are always included.
   - `GET /api/{ds}/neighbours/{sample_id}`
   - `GET /api/{ds}/budget?fraction=`: errors found (Benchmark) or estimated errors (Real-Use, labelled), plus the fix-and-retrain curve.
   - `GET /api/demo`: lists the available demos and says which one is the default.
-- [ ] Audit jobs (brief C5): `POST /api/audits` starts `service.run_audit` in a background worker. `GET /api/audits/{job_id}/events` streams progress over SSE, fed by P3's `progress_cb`. Jobs can be cancelled, and they survive a page refresh: job state lives in `runs/<run_id>/job.json`.
-- [ ] **Real-Use enforcement on the server:** one response filter removes `true_label`, `is_noisy` and every oracle metric from every response when the run's mode is Real-Use. Add an API test that walks **every** endpoint in Real-Use mode and asserts none of those fields appear.
-- [ ] Every list endpoint has server-side pagination, sorting, filtering and a total count.
-- [ ] Generate TypeScript types from the OpenAPI schema into `frontend/src/api/types.ts`. Add a CI check that fails if they're out of date.
-- [ ] `datadoctor serve [--run <dir>] [--port 8000]` starts the API and serves the built frontend from `datadoctor/api/static/`. **Running the product must not need Node.** `npm run build` writes into `datadoctor/api/static/`, and that build is committed on this branch so a fresh clone works with Python alone (DD14).
+- [x] Audit jobs (brief C5): `POST /api/audits` starts `service.run_audit` in a background worker. `GET /api/audits/{job_id}/events` streams progress over SSE, fed by P3's `progress_cb`. Jobs can be cancelled, and they survive a page refresh: job state lives in `runs/<run_id>/job.json`.
+- [x] **Real-Use enforcement on the server:** one response filter removes `true_label`, `is_noisy` and every oracle metric from every response when the run's mode is Real-Use. Add an API test that walks **every** endpoint in Real-Use mode and asserts none of those fields appear.
+- [x] Every list endpoint has server-side pagination, sorting, filtering and a total count.
+- [x] Generate TypeScript types from the OpenAPI schema into `frontend/src/api/types.ts`. Add a CI check that fails if they're out of date.
+- [x] `datadoctor serve [--run <dir>] [--port 8000]` starts the API and serves the built frontend from `datadoctor/api/static/`. **Running the product must not need Node.** `npm run build` writes into `datadoctor/api/static/`, and that build is committed on this branch so a fresh clone works with Python alone (DD14). *(P6a: `serve` and the static serving are done, with a placeholder page; the committed build arrives with P6b.)*
 
 **Accept:** API tests pass against the dev demo and a P2 fixture run; the Real-Use field-stripping test covers every endpoint; the OpenAPI types check passes.
 
